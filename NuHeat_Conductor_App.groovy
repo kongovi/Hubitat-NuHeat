@@ -1,0 +1,317 @@
+/**
+ *  NuHeat Conductor (Parent App)
+ *
+ *  Handles OAuth2 login against Chemelex's NuHeat OpenAPI (Authorization Code
+ *  grant), token refresh, thermostat discovery, and authenticated API calls on
+ *  behalf of child "NuHeat Thermostat" driver instances.
+ *
+ *  STATUS: scaffold. Written against the OpenAPI v2 Swagger spec and the
+ *  community reverse-engineering notes in
+ *  https://github.com/home-assistant/core/issues/175923, but NOT yet tested
+ *  against a live account (no Client ID/Secret yet). Every place marked
+ *  TODO/CONFIRM needs to be checked against a real response before this is
+ *  trusted for anything but dry-run testing of the OAuth handshake.
+ */
+
+import groovy.transform.Field
+import groovy.json.JsonOutput
+
+definition(
+	name: "NuHeat Conductor",
+	namespace: "nuheat",
+	author: "you",
+	description: "Connects to a NuHeat/Chemelex account (OpenAPI v2) and manages thermostat child devices",
+	category: "Green Living",
+	iconUrl: "",
+	iconX2Url: "",
+	oauth: true,
+	singleInstance: true,
+)
+
+preferences {
+	page(name: "authPage", title: "NuHeat Account", install: false, uninstall: true)
+	page(name: "devicesPage", title: "NuHeat Thermostats", install: true, uninstall: true)
+}
+
+mappings {
+	path("/oauth/callback") { action: [GET: "oauthCallback"] }
+}
+
+@Field static final String API_BASE = "https://api.nam.mynuheat.com"
+@Field static final String IDENTITY_BASE = "https://identity.nam.mynuheat.com"
+@Field static final String AUTH_PATH = "/connect/authorize"
+// TODO CONFIRM: token endpoint path assumed from IdentityServer4 convention.
+// The Swagger docs only publish the authorize URL, not the token URL. Verify
+// this the first time authCallback() runs the exchange.
+@Field static final String TOKEN_PATH = "/connect/token"
+@Field static final String OAUTH_SCOPE = "openapi"
+@Field static final String CHILD_DRIVER_NAME = "NuHeat Thermostat"
+@Field static final String CHILD_DRIVER_NAMESPACE = "nuheat"
+
+//------------------------------------------------------------
+// Lifecycle
+//------------------------------------------------------------
+
+def installed() {
+	log.info "NuHeat Conductor installed"
+	initialize()
+}
+
+def updated() {
+	log.info "NuHeat Conductor updated"
+	unschedule()
+	initialize()
+}
+
+def initialize() {
+	// Lazy refresh-before-call is used instead of a fixed schedule, since the
+	// real access token lifetime is unconfirmed. See ensureFreshToken().
+	installChildDevices()
+}
+
+def uninstalled() {
+	getChildDevices()?.each { deleteChildDevice(it.deviceNetworkId) }
+}
+
+//------------------------------------------------------------
+// Setup pages
+//------------------------------------------------------------
+
+def authPage() {
+	if (!state.accessToken) {
+		state.accessToken = createAccessToken()
+	}
+
+	if (!state.authToken) {
+		return dynamicPage(name: "authPage") {
+			section("Enter the Client ID/Secret Chemelex issued you") {
+				paragraph "Requested via go.chemelex.com/connected-home, grant type Authorization Code, redirect URI https://cloud.hubitat.com/oauth/stateredirect"
+				input(name: "clientId", title: "Client ID", type: "text", required: true)
+				input(name: "clientSecret", title: "Client Secret", type: "password", required: true, submitOnChange: true)
+			}
+			if (settings.clientId && settings.clientSecret) {
+				section("Authorize") {
+					paragraph "Tap below to log in to NuHeat and authorize this app."
+					href url: oauthInitUrl(), style: "external", required: false, title: "Connect to NuHeat", description: ""
+				}
+			}
+		}
+	}
+
+	return dynamicPage(name: "authPage", nextPage: "devicesPage") {
+		section() {
+			paragraph "Connected to NuHeat. Tap Next to choose thermostats."
+		}
+		section("Re-authorize if needed") {
+			href url: oauthInitUrl(), style: "external", required: false, title: "Reconnect to NuHeat", description: ""
+		}
+	}
+}
+
+def devicesPage() {
+	def discovered = [:]
+	try {
+		def thermostats = apiListThermostats()
+		thermostats?.each { t ->
+			// TODO CONFIRM: field name casing (serialNumber/name) against a real
+			// response - taken from the v2 Swagger schema summary.
+			discovered[t.serialNumber] = "${t.name ?: t.serialNumber} (${t.serialNumber})"
+		}
+	} catch (e) {
+		log.error "Failed to list thermostats: ${e}"
+	}
+
+	dynamicPage(name: "devicesPage", install: true, uninstall: true) {
+		section("Select thermostats to add") {
+			if (discovered) {
+				input(name: "selectedThermostats", title: "Thermostats", type: "enum", options: discovered, multiple: true, required: false)
+			} else {
+				paragraph "No thermostats found (or the account call failed - check logs)."
+			}
+		}
+	}
+}
+
+//------------------------------------------------------------
+// OAuth flow (pattern per Hubitat docs2.hubitat.com/en/developer/app/oauth,
+// mirrored from working community apps e.g. dJOS1475/Hubitat_Netatmo)
+//------------------------------------------------------------
+
+def oauthInitUrl() {
+	state.oauthInitState = UUID.randomUUID().toString()
+
+	def oauthParams = [
+		response_type: "code",
+		client_id: settings.clientId,
+		scope: OAUTH_SCOPE,
+		redirect_uri: "https://cloud.hubitat.com/oauth/stateredirect",
+		state: "${getHubUID()}/apps/${app.id}/oauth/callback?access_token=${state.accessToken}&nonce=${state.oauthInitState}",
+	]
+
+	return "${IDENTITY_BASE}${AUTH_PATH}?${toQueryString(oauthParams)}"
+}
+
+def oauthCallback() {
+	def code = params.code
+	def nonce = params.nonce
+
+	if (nonce != state.oauthInitState) {
+		log.error "OAuth callback state mismatch - aborting"
+		return render(contentType: "text/html", data: "<p>Authorization failed (state mismatch). Close this and try again.</p>")
+	}
+
+	def tokenParams = [
+		grant_type: "authorization_code",
+		code: code,
+		redirect_uri: "https://cloud.hubitat.com/oauth/stateredirect",
+		client_id: settings.clientId,
+		client_secret: settings.clientSecret,
+	]
+
+	try {
+		httpPost([
+			uri: "${IDENTITY_BASE}${TOKEN_PATH}",
+			contentType: "application/x-www-form-urlencoded",
+			body: tokenParams,
+		]) { resp ->
+			state.authToken = resp.data.access_token
+			state.refreshToken = resp.data.refresh_token
+			// expires_in is in seconds per OAuth2 convention; back off 60s for clock skew.
+			state.tokenExpires = now() + (((resp.data.expires_in ?: 3600) as Long) * 1000L) - 60000L
+		}
+	} catch (e) {
+		log.error "Token exchange failed: ${e}"
+		return render(contentType: "text/html", data: "<p>Token exchange failed - check the app logs.</p>")
+	}
+
+	if (state.authToken) {
+		return render(contentType: "text/html", data: "<p>Connected. Close this and return to the Hubitat app.</p>")
+	}
+	return render(contentType: "text/html", data: "<p>No token received - check the app logs.</p>")
+}
+
+Boolean refreshAccessToken() {
+	if (!state.refreshToken) {
+		log.warn "No refresh token stored - user needs to re-authorize"
+		return false
+	}
+
+	def tokenParams = [
+		grant_type: "refresh_token",
+		refresh_token: state.refreshToken,
+		client_id: settings.clientId,
+		client_secret: settings.clientSecret,
+	]
+
+	try {
+		httpPost([
+			uri: "${IDENTITY_BASE}${TOKEN_PATH}",
+			contentType: "application/x-www-form-urlencoded",
+			body: tokenParams,
+		]) { resp ->
+			state.authToken = resp.data.access_token
+			// Some IdentityServer4 configs rotate the refresh token, some don't.
+			if (resp.data.refresh_token) state.refreshToken = resp.data.refresh_token
+			state.tokenExpires = now() + (((resp.data.expires_in ?: 3600) as Long) * 1000L) - 60000L
+		}
+		return state.authToken != null
+	} catch (e) {
+		log.error "Token refresh failed: ${e}"
+		return false
+	}
+}
+
+void ensureFreshToken() {
+	if (!state.authToken) throw new Exception("Not authorized - open the NuHeat Conductor app and reconnect")
+	if (!state.tokenExpires || now() >= (state.tokenExpires as Long)) {
+		if (!refreshAccessToken()) throw new Exception("Token refresh failed - reconnect in the NuHeat Conductor app")
+	}
+}
+
+//------------------------------------------------------------
+// Device management
+//------------------------------------------------------------
+
+void installChildDevices() {
+	def wanted = (settings.selectedThermostats ?: []) as Set
+	def existing = getChildDevices()*.deviceNetworkId as Set
+
+	(wanted - existing).each { serial ->
+		try {
+			addChildDevice(CHILD_DRIVER_NAMESPACE, CHILD_DRIVER_NAME, serial, null, [name: "NuHeat ${serial}", isComponent: false])
+		} catch (e) {
+			log.error "Failed to add child device for ${serial}: ${e}"
+		}
+	}
+	(existing - wanted).each { dni ->
+		try { deleteChildDevice(dni) } catch (e) { log.error "Failed to remove child ${dni}: ${e}" }
+	}
+}
+
+//------------------------------------------------------------
+// API calls - exposed to child drivers via parent.methodName(...)
+// All of these assume the OpenAPI v2 shapes summarized from Swagger; NONE
+// have been exercised against a live account yet.
+//------------------------------------------------------------
+
+private Map apiGet(String path) {
+	ensureFreshToken()
+	Map result
+	httpGet([
+		uri: "${API_BASE}${path}",
+		headers: ["Authorization": "Bearer ${state.authToken}"],
+	]) { resp -> result = resp.data }
+	return result
+}
+
+private void apiPut(String path, Map body) {
+	ensureFreshToken()
+	httpPut([
+		uri: "${API_BASE}${path}",
+		headers: ["Authorization": "Bearer ${state.authToken}"],
+		requestContentType: "application/json",
+		body: JsonOutput.toJson(body),
+	]) { resp ->
+		if (resp.status < 200 || resp.status >= 300) log.error "PUT ${path} returned ${resp.status}"
+	}
+}
+
+List apiListThermostats() {
+	def result = apiGet("/api/v2/Thermostat")
+	return result instanceof List ? result : (result ? [result] : [])
+}
+
+Map apiGetThermostat(String serialNumber) {
+	return apiGet("/api/v2/Thermostat/${serialNumber}")
+}
+
+// TODO CONFIRM: exact request body field names/casing for the three mode
+// endpoints below. Taken from the v2 Swagger schema summary:
+//   ModeAuto:   { serialNumber }
+//   ModeHold:   { serialNumber, temperature, holdUntil, temperatureType }
+//   ModeManual: { serialNumber, temperature, temperatureType }
+// temperatureType enum (0/1) meaning is NOT confirmed - assumed 1 = Celsius
+// to match the existing hundredths-of-a-degree-C setpoint math ported from
+// the old driver. Verify against a live account before relying on this.
+@Field static final Integer TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS = 1
+
+void apiSetModeAuto(String serialNumber) {
+	apiPut("/api/v2/Mode/Auto", [serialNumber: serialNumber])
+}
+
+void apiSetModeHold(String serialNumber, Integer setpointHundredthsC, String holdUntilIso) {
+	apiPut("/api/v2/Mode/Hold", [
+		serialNumber: serialNumber,
+		temperature: setpointHundredthsC,
+		holdUntil: holdUntilIso,
+		temperatureType: TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS,
+	])
+}
+
+void apiSetModeManual(String serialNumber, Integer setpointHundredthsC) {
+	apiPut("/api/v2/Mode/Manual", [
+		serialNumber: serialNumber,
+		temperature: setpointHundredthsC,
+		temperatureType: TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS,
+	])
+}
