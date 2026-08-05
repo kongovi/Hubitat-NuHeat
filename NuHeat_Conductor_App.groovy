@@ -40,11 +40,13 @@ mappings {
 @Field static final String API_BASE = "https://api.nam.mynuheat.com"
 @Field static final String IDENTITY_BASE = "https://identity.nam.mynuheat.com"
 @Field static final String AUTH_PATH = "/connect/authorize"
-// TODO CONFIRM: token endpoint path assumed from IdentityServer4 convention.
-// The Swagger docs only publish the authorize URL, not the token URL. Verify
-// this the first time authCallback() runs the exchange.
+// Confirmed against the live discovery document:
+// https://identity.nam.mynuheat.com/.well-known/openid-configuration
 @Field static final String TOKEN_PATH = "/connect/token"
-@Field static final String OAUTH_SCOPE = "openapi"
+// offline_access is required to get a refresh_token back, since the client
+// config has allowOfflineAccess=true (confirmed from the Chemelex-issued
+// client JSON) - IdentityServer4 only issues one if the scope is requested.
+@Field static final String OAUTH_SCOPE = "openapi offline_access"
 @Field static final String CHILD_DRIVER_NAME = "NuHeat Thermostat"
 @Field static final String CHILD_DRIVER_NAMESPACE = "nuheat"
 
@@ -210,8 +212,15 @@ Boolean refreshAccessToken() {
 			body: tokenParams,
 		]) { resp ->
 			state.authToken = resp.data.access_token
-			// Some IdentityServer4 configs rotate the refresh token, some don't.
-			if (resp.data.refresh_token) state.refreshToken = resp.data.refresh_token
+			// This client's refreshTokenUsage=1 (OneTimeOnly, confirmed from the
+			// Chemelex-issued client JSON): the server rotates the refresh token
+			// on every use and invalidates the old one, so a missing one here
+			// means something is wrong, not just "this server doesn't rotate".
+			if (resp.data.refresh_token) {
+				state.refreshToken = resp.data.refresh_token
+			} else {
+				log.warn "Refresh response did not include a new refresh_token - next refresh may fail (refresh tokens are one-time-use on this account)"
+			}
 			state.tokenExpires = now() + (((resp.data.expires_in ?: 3600) as Long) * 1000L) - 60000L
 		}
 		return state.authToken != null

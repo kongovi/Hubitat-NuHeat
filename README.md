@@ -6,12 +6,27 @@ migrated to the "Conductor" platform in July 2026. Background and API
 research: see conversation history; source of truth for the migration is
 [home-assistant/core#175923](https://github.com/home-assistant/core/issues/175923).
 
-## Status: scaffold, untested
+## Status: scaffold, untested against a live account
 
-Waiting on a Client ID/Secret from Chemelex (request drafted in
-`chemelex-api-request-draft.md`, not yet sent). Everything here is written
-against the OpenAPI v2 Swagger spec and third-party reverse-engineering notes
-from the GitHub thread above — **none of it has run against a live account.**
+Chemelex has issued a Client ID/Secret (Authorization Code grant,
+`openapi`+`offline_access` scope). **The real credentials go into the
+NuHeat Conductor app's own setup page on your hub - never into this repo.**
+The `.gitignore` blocks the common accidental-commit patterns, but the source
+of truth is: don't put the downloaded Chemelex JSON anywhere under this
+directory.
+
+Confirmed against the live OIDC discovery document
+(`https://identity.nam.mynuheat.com/.well-known/openid-configuration`) and
+the issued client config:
+- Token endpoint really is `/connect/token`, as guessed.
+- `offline_access` scope is required to get a refresh token back
+  (`allowOfflineAccess: true` on the client) - added to `OAUTH_SCOPE`.
+- Refresh tokens are one-time-use (`refreshTokenUsage: 1`, sliding 15-day
+  window) - the app now warns if a refresh doesn't come back with a new one.
+- No PKCE required (`requirePkce: false`).
+
+Still unverified: the `/api/v2/*` request/response field names and enum
+values (see below) - those need an actual authorized login to check.
 
 ## Files
 
@@ -27,29 +42,27 @@ from the GitHub thread above — **none of it has run against a live account.**
   creation). Holds no credentials; delegates all network calls to
   `parent.apiXxx(...)`.
 
-## Once credentials arrive
+## Next steps
 
-1. Put Client ID/Secret into the app's setup page, complete the OAuth
-   authorize flow, confirm `state.authToken` gets set in `oauthCallback()`.
-2. **Confirm the token endpoint path** (`TOKEN_PATH` in the app, currently
-   guessed as `/connect/token` from IdentityServer4 convention — the Swagger
-   spec only documents the authorize URL).
-3. Call `apiListThermostats()` / `apiGetThermostat()` and diff real JSON
+1. Put the real Client ID/Secret into the app's setup page on your hub,
+   complete the OAuth authorize flow, confirm `state.authToken` gets set in
+   `oauthCallback()`.
+2. Call `apiListThermostats()` / `apiGetThermostat()` and diff real JSON
    against the field names assumed in `updateFromApi()`.
-4. Set a heating setpoint via `apiSetModeHold`/`apiSetModeManual` and verify:
+3. Set a heating setpoint via `apiSetModeHold`/`apiSetModeManual` and verify:
    - the `temperature` field is really hundredths-of-a-degree-C (ported
      unchanged from the old driver's math, corroborated but not confirmed by
      the community thread)
    - what `temperatureType` (0 vs 1) actually means — currently hardcoded
      to `1` as a guess
    - the `mode` enum on read matches the assumed 1=Auto/2=Hold/3=Manual
-5. Decide what to do about the two features the old driver had that v2
+4. Decide what to do about the two features the old driver had that v2
    doesn't obviously expose:
    - `home`/away, sourced from `GroupAwayMode` in the old API — no v2
      equivalent seen in the spec. Possibly needs a v1 call.
    - Per-thermostat `MinTemp`/`MaxTemp` — not in v2 either. Currently just a
      user-set preference default (`defaultMinTemp`) instead of a
      device-reported value.
-6. Optional new functionality once the core works: v1-only `EnergyLog`
+5. Optional new functionality once the core works: v1-only `EnergyLog`
    endpoints for usage history; auto-discovery already ships in the
    `devicesPage` checkbox list.
