@@ -142,6 +142,7 @@ void poll() { refresh() }
 // not verified against a live response.
 void updateFromApi(Map data) {
 	if (!data) return
+	log("Raw thermostat response: ${data}", sINFO)
 	String scale = getTemperatureScale()
 
 	def temp = setpointToTemperature(data.currentTemperature as Integer)

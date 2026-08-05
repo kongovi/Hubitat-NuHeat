@@ -113,15 +113,25 @@ def authPage() {
 
 def devicesPage() {
 	def discovered = [:]
+	String thermostatError = null
 	try {
 		def thermostats = apiListThermostats()
+		log.info "Raw /api/v2/Thermostat response: ${thermostats}"
 		thermostats?.each { t ->
-			// TODO CONFIRM: field name casing (serialNumber/name) against a real
-			// response - taken from the v2 Swagger schema summary.
 			discovered[t.serialNumber] = "${t.name ?: t.serialNumber} (${t.serialNumber})"
 		}
 	} catch (e) {
+		thermostatError = e.toString()
 		log.error "Failed to list thermostats: ${e}"
+	}
+
+	String accountInfo = null
+	try {
+		def account = apiGetAccount()
+		log.info "Raw /api/v2/Account response: ${account}"
+		accountInfo = "userName=${account?.userName}, temperatureScale=${account?.temperatureScale}, language=${account?.language}"
+	} catch (e) {
+		log.error "Failed to get account: ${e}"
 	}
 
 	dynamicPage(name: "devicesPage", install: true, uninstall: true) {
@@ -129,8 +139,12 @@ def devicesPage() {
 			if (discovered) {
 				input(name: "selectedThermostats", title: "Thermostats", type: "enum", options: discovered, multiple: true, required: false)
 			} else {
-				paragraph "No thermostats found (or the account call failed - check logs)."
+				paragraph "No thermostats found${thermostatError ? ' - error: ' + thermostatError : ' (or the list is genuinely empty)'}. Check Logs for the raw response."
 			}
+		}
+		section("Diagnostics (also logged - see Logs)") {
+			paragraph "Account: ${accountInfo ?: 'call failed, check logs'}"
+			paragraph "Full raw JSON for both calls above is in Logs at INFO level - copy it from there if something looks off."
 		}
 	}
 }
@@ -284,13 +298,22 @@ private def apiGet(String path) {
 
 private void apiPut(String path, Map body) {
 	ensureFreshToken()
-	httpPut([
-		uri: "${API_BASE}${path}",
-		headers: ["Authorization": "Bearer ${state.authToken}"],
-		requestContentType: "application/json",
-		body: JsonOutput.toJson(body),
-	]) { resp ->
-		if (resp.status < 200 || resp.status >= 300) log.error "PUT ${path} returned ${resp.status}"
+	log.info "PUT ${path} body=${body}"
+	try {
+		httpPut([
+			uri: "${API_BASE}${path}",
+			headers: ["Authorization": "Bearer ${state.authToken}"],
+			requestContentType: "application/json",
+			body: JsonOutput.toJson(body),
+		]) { resp ->
+			log.info "PUT ${path} succeeded, status=${resp.status}"
+		}
+	} catch (groovyx.net.http.HttpResponseException e) {
+		// httpPut throws on non-2xx rather than handing control to the
+		// response closure above, so this is where 400s actually land.
+		// NuHeat's docs say 400/500 bodies look like {"messages": [...]}.
+		log.error "PUT ${path} failed: status=${e.getStatusCode()} body=${e.getResponse()?.getData()}"
+		throw e
 	}
 }
 
