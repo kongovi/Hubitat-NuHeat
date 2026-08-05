@@ -62,25 +62,53 @@ schema. `apiGetAccount()` (returns `temperatureScale`, e.g. "F"/"C") is
 wired up as a diagnostic to help pin down `temperatureType` empirically once
 you're testing live.
 
-## Files
+## Installation
 
-- `oauth-stub-app.groovy` — throwaway, confirms OAuth enables cleanly on your
-  hub. Delete once done with it; not part of the real integration.
-- `NuHeat_Conductor_App.groovy` — parent app. Owns OAuth login/token
-  refresh, thermostat discovery, and all HTTP calls. Install this in
-  **Apps Code** first, enable OAuth on it (⋮ → OAuth → Enable OAuth In App),
-  then add it as a user app.
-- `NuHeat_Thermostat_Driver.groovy` — child driver, one per thermostat,
-  created automatically by the parent app. Install in **Drivers Code**
-  before installing the parent app (the app references it by name on child
-  creation). Holds no credentials; delegates all network calls to
-  `parent.apiXxx(...)`.
+**Each file goes into a different Hubitat code editor. They are not
+interchangeable, and Hubitat will not stop you from putting a file in the
+wrong one:**
+
+| File | Goes into | Not into |
+|---|---|---|
+| `NuHeat_Conductor_App.groovy` | **Apps Code** → New App | ~~Drivers Code~~ |
+| `NuHeat_Thermostat_Driver.groovy` | **Drivers Code** → New Driver | ~~Apps Code~~ |
+
+If you paste/import the App file into Drivers Code by mistake, you'll get
+exactly this error on save:
+
+```
+No signature of method: Script1.definition() is applicable for argument
+types: (java.util.LinkedHashMap) values: [[name:NuHeat Conductor, ...]]
+on line 19
+```
+
+That's not a bug in the code - Drivers require `definition(...)` to be
+called inside a `metadata { }` block with a closure; Apps call it bare at
+the top level (exactly what's on line 19 of the App file). Seeing this error
+means: delete what you just created, and redo it in the other editor.
+
+Steps:
+
+1. **Drivers Code** → New Driver → paste in `NuHeat_Thermostat_Driver.groovy`
+   → Save.
+2. **Apps Code** → New App → paste in `NuHeat_Conductor_App.groovy` → Save.
+   (Both can also be loaded via Hubitat's "Import" button with this repo's
+   raw GitHub URL, now that the repo is public - same file-to-editor rule
+   applies.)
+3. On the app you just saved: **⋮** menu (top right) → **OAuth** → **Enable
+   OAuth In App** → **Update**.
+4. **Apps** → **Add User App** → **NuHeat Conductor** → enter the real
+   Client ID/Secret from Chemelex directly into the form (not the
+   downloaded file itself) → authorize.
+
+`oauth-stub-app.groovy` is a leftover throwaway used earlier to confirm
+OAuth enables cleanly on this hub - not part of the real integration, safe
+to ignore or delete.
 
 ## Next steps
 
-1. Install both files on the hub, enable OAuth on the app, put the real
-   Client ID/Secret into its setup page, complete the authorize flow, confirm
-   `state.authToken` gets set in `oauthCallback()`.
+1. Complete the install/authorize steps above, confirm `state.authToken`
+   gets set in `oauthCallback()`.
 2. Call `apiListThermostats()` / `apiGetThermostat()` and sanity-check the
    real JSON - field names are confirmed, but worth a look.
 3. Set a heating setpoint via `apiSetModeHold`/`apiSetModeManual` and figure
