@@ -1,0 +1,6 @@
+# Never commit real credentials
+*secret*
+*.local.json
+Rajat_Hubitat_openapi_config.json
+credentials.json
+.env
