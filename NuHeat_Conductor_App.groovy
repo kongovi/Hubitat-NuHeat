@@ -43,10 +43,11 @@ mappings {
 // Confirmed against the live discovery document:
 // https://identity.nam.mynuheat.com/.well-known/openid-configuration
 @Field static final String TOKEN_PATH = "/connect/token"
-// offline_access is required to get a refresh_token back, since the client
-// config has allowOfflineAccess=true (confirmed from the Chemelex-issued
-// client JSON) - IdentityServer4 only issues one if the scope is requested.
-@Field static final String OAUTH_SCOPE = "openapi offline_access"
+// Per NuHeat's own OpenAPI docs (api.mynuheat.com, "Grant types/flows" ->
+// Authorization Code): required scopes are openid + openapi, plus
+// offline_access if you want a refresh token (we do - see the
+// allowOfflineAccess note above).
+@Field static final String OAUTH_SCOPE = "openapi offline_access openid"
 @Field static final String CHILD_DRIVER_NAME = "NuHeat Thermostat"
 @Field static final String CHILD_DRIVER_NAMESPACE = "nuheat"
 
@@ -259,13 +260,21 @@ void installChildDevices() {
 
 //------------------------------------------------------------
 // API calls - exposed to child drivers via parent.methodName(...)
-// All of these assume the OpenAPI v2 shapes summarized from Swagger; NONE
-// have been exercised against a live account yet.
+//
+// Field names, required/optional-ness, and status codes below are confirmed
+// against the live OpenAPI v2 spec (api.nam.mynuheat.com/swagger/v2/swagger.json)
+// and NuHeat's own developer docs (api.mynuheat.com). Two things are still
+// genuinely unverifiable from docs alone and need a live account to test -
+// see the temperatureType and mode-enum notes further down.
 //------------------------------------------------------------
 
-private Map apiGet(String path) {
+// Untyped return: GET /api/v2/Thermostat (no serial) returns a JSON array,
+// GET /api/v2/Thermostat/{serial} and /api/v2/Account return a single
+// object. A Map-typed return here would throw a ClassCastException on the
+// list endpoint.
+private def apiGet(String path) {
 	ensureFreshToken()
-	Map result
+	def result
 	httpGet([
 		uri: "${API_BASE}${path}",
 		headers: ["Authorization": "Bearer ${state.authToken}"],
@@ -286,16 +295,33 @@ private void apiPut(String path, Map body) {
 }
 
 List apiListThermostats() {
-	def result = apiGet("/api/v2/Thermostat")
-	return result instanceof List ? result : (result ? [result] : [])
+	try {
+		def result = apiGet("/api/v2/Thermostat")
+		return result instanceof List ? result : (result ? [result] : [])
+	} catch (groovyx.net.http.HttpResponseException e) {
+		// Per the documented API contract, 404 on this specific endpoint means
+		// "the thermostats list is empty," not a real error.
+		if (e.getStatusCode() == 404) return []
+		throw e
+	}
 }
 
 Map apiGetThermostat(String serialNumber) {
 	return apiGet("/api/v2/Thermostat/${serialNumber}")
 }
 
-// TODO CONFIRM: exact request body field names/casing for the three mode
-// endpoints below. Taken from the v2 Swagger schema summary:
+Map apiGetAccount() {
+	// Not used by the driver yet. Handy for a live diagnostic: AccountModel
+	// includes temperatureScale ("F"/"C" presumably), which combined with a
+	// known-value Mode/Manual call is the cleanest way to empirically pin
+	// down what eTemperatureType 0 vs 1 actually mean (undocumented).
+	return apiGet("/api/v2/Account")
+}
+
+// Request body field names below are confirmed against the live v2 schema
+// (components.schemas.ModeAuto/ModeHold/ModeManual), including
+// additionalProperties:false on all three - so these exact shapes, and
+// nothing extra, are required:
 //   ModeAuto:   { serialNumber }
 //   ModeHold:   { serialNumber, temperature, holdUntil, temperatureType }
 //   ModeManual: { serialNumber, temperature, temperatureType }

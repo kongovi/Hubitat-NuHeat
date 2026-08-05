@@ -9,14 +9,17 @@
  *  (github.com/imnotbob/Hubitat-NuHeat) with the network/auth layer replaced.
  *  Capability list, command surface, and temperature conversion math are
  *  carried over unchanged - those don't depend on which API version is
- *  behind them. Field mappings in updateFromApi() are unverified against a
- *  live account; see TODOs there and in the parent app.
+ *  behind them. Field names in updateFromApi() are confirmed against the
+ *  live v2 schema (api.nam.mynuheat.com/swagger/v2/swagger.json); the two
+ *  things that schema genuinely can't tell us - what the `mode` values and
+ *  `temperatureType` values mean - are still guesses. See TODOs below and
+ *  in the parent app.
  *
- *  Known gaps vs. the original driver (see conversation notes):
- *   - "home"/away (from GroupAwayMode in the old API) has no confirmed
- *     equivalent in OpenAPI v2. Left unimplemented for now.
- *   - Per-thermostat MinTemp/MaxTemp aren't exposed by v2. Falls back to a
- *     configurable preference default instead of a device-reported value.
+ *  Known gaps vs. the original driver, confirmed absent from the v2 schema
+ *  (not just missing from docs - checked the raw OpenAPI spec):
+ *   - "home"/away (from GroupAwayMode in the old API) - no v2 equivalent.
+ *   - Per-thermostat MinTemp/MaxTemp - not in v2's ThermostatModel. Falls
+ *     back to a configurable preference default instead.
  */
 
 import groovy.time.TimeCategory
@@ -127,13 +130,16 @@ void refresh() {
 
 void poll() { refresh() }
 
-// TODO CONFIRM: field names/casing against a live /api/v2/Thermostat/{serial}
-// response. Taken from the Swagger schema summary:
-//   serialNumber, name, currentTemperature, online, isHeating,
-//   setPointTemperature, holdUntil, mode, errorState
-// mode enum (int) is assumed 1=Auto, 2=Hold, 3=Manual per community PoC
-// notes in https://github.com/home-assistant/core/issues/175923 - NOT
-// confirmed against real hardware.
+// Field names confirmed against the live v2 schema (ThermostatModel in
+// api.nam.mynuheat.com/swagger/v2/swagger.json): serialNumber, name,
+// currentTemperature, online, isHeating, setPointTemperature, holdUntil,
+// mode, errorState.
+// TODO CONFIRM: the `mode` enum has no documented meaning in the schema
+// (plain int32, no enum ref). Assumed 1=Auto, 2=Hold, 3=Manual, carried over
+// from v1's ScheduleMode (confirmed 1/2/3 meaning in NuHeat's own docs at
+// api.mynuheat.com) on the theory v2 kept the same numbering - a reasonable
+// guess given the endpoint names (Mode/Auto, Mode/Hold, Mode/Manual), but
+// not verified against a live response.
 void updateFromApi(Map data) {
 	if (!data) return
 	String scale = getTemperatureScale()
@@ -172,7 +178,11 @@ void setHeatingSetpointWithHoldTime(degrees, Date date) {
 		log("Bad date ${date}", sERROR)
 		return
 	}
-	String sdate = date.format("yyyy-MM-dd'T'HH:mm:ssZ", TimeZone.getTimeZone('GMT'))
+	// NuHeat's docs specify ISO-8601 UTC as yyyy-MM-ddTHH:mm:ssZ (literal "Z").
+	// Java/Groovy's "Z" pattern letter instead emits "+0000" (RFC 822 style,
+	// no colon) - not what's documented, and not guaranteed to be accepted.
+	// Since we already normalize to GMT, emit a literal Z instead.
+	String sdate = date.format("yyyy-MM-dd'T'HH:mm:ss'Z'", TimeZone.getTimeZone('GMT'))
 	log("Setting heating setpoint to ${degrees} (hold) until ${sdate}", sINFO)
 
 	parent.apiSetModeHold(device.deviceNetworkId, temperatureToSetpoint(degrees), sdate)

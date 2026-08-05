@@ -9,24 +9,58 @@ research: see conversation history; source of truth for the migration is
 ## Status: scaffold, untested against a live account
 
 Chemelex has issued a Client ID/Secret (Authorization Code grant,
-`openapi`+`offline_access` scope). **The real credentials go into the
-NuHeat Conductor app's own setup page on your hub - never into this repo.**
-The `.gitignore` blocks the common accidental-commit patterns, but the source
-of truth is: don't put the downloaded Chemelex JSON anywhere under this
-directory.
+`openapi`+`offline_access`+`openid` scope). **The real credentials go into
+the NuHeat Conductor app's own setup page on your hub - never into this
+repo.** The `.gitignore` blocks the common accidental-commit patterns, but
+the source of truth is: don't put the downloaded Chemelex JSON anywhere
+under this directory.
 
-Confirmed against the live OIDC discovery document
-(`https://identity.nam.mynuheat.com/.well-known/openid-configuration`) and
-the issued client config:
-- Token endpoint really is `/connect/token`, as guessed.
+### Confirmed against live sources (not just AI-summarized docs)
+
+Checked the OIDC discovery document
+(`https://identity.nam.mynuheat.com/.well-known/openid-configuration`), the
+issued client config JSON, the raw `/api/v2/swagger.json` schema, and
+NuHeat's own developer docs at `https://api.mynuheat.com/`:
+
+- Token endpoint really is `/connect/token`.
 - `offline_access` scope is required to get a refresh token back
-  (`allowOfflineAccess: true` on the client) - added to `OAUTH_SCOPE`.
+  (`allowOfflineAccess: true` on the client); `openid` is also required per
+  NuHeat's own docs for this grant type. Both added to `OAUTH_SCOPE`.
 - Refresh tokens are one-time-use (`refreshTokenUsage: 1`, sliding 15-day
-  window) - the app now warns if a refresh doesn't come back with a new one.
+  window) - the app warns if a refresh doesn't come back with a new one.
 - No PKCE required (`requirePkce: false`).
+- All `/api/v2` field names in the code (`serialNumber`, `currentTemperature`,
+  `setPointTemperature`, `isHeating`, `mode`, `errorState`, `temperature`,
+  `holdUntil`, `temperatureType`, ...) match the real schema exactly,
+  including the `additionalProperties: false` constraint on the three Mode
+  request bodies (no stray fields allowed).
+- `setPointTemp: 3000` in NuHeat's own v1 docs example (a plausible 30.00°C
+  floor setpoint) corroborates the hundredths-of-a-degree-C math ported from
+  the old driver.
+- The 1-23 hour limit on `setHeatingSetpointWithHoldHours` matches a real
+  documented constraint ("as long as it is within the following 23 hours").
 
-Still unverified: the `/api/v2/*` request/response field names and enum
-values (see below) - those need an actual authorized login to check.
+### Bugs this review caught and fixed
+
+- `apiGet()` was typed to return a `Map`, but `GET /api/v2/Thermostat`
+  (no serial) returns a JSON **array** per the confirmed schema - would have
+  thrown a `ClassCastException` the first time discovery ran. Now untyped.
+- `404` on the thermostat-list endpoint is documented as "list is empty,"
+  not an error - `apiListThermostats()` now returns `[]` for that case
+  instead of logging a failure.
+- `holdUntil`'s date formatting used Java's `Z` pattern letter, which emits
+  `+0000` (RFC 822 style) - NuHeat's docs show `2018-09-14T07:58:51Z`
+  (literal `Z`). Fixed to emit a literal `Z` since the time is already
+  normalized to GMT.
+
+### Still genuinely unverifiable without a live login
+
+The v2 schema declares `temperatureType` as an enum `[0, 1]` with no
+description anywhere, and `mode` as a plain `int32` with no enum ref at all -
+these aren't gaps in this review, they're gaps in NuHeat's own published
+schema. `apiGetAccount()` (returns `temperatureScale`, e.g. "F"/"C") is
+wired up as a diagnostic to help pin down `temperatureType` empirically once
+you're testing live.
 
 ## Files
 
@@ -44,25 +78,24 @@ values (see below) - those need an actual authorized login to check.
 
 ## Next steps
 
-1. Put the real Client ID/Secret into the app's setup page on your hub,
-   complete the OAuth authorize flow, confirm `state.authToken` gets set in
-   `oauthCallback()`.
-2. Call `apiListThermostats()` / `apiGetThermostat()` and diff real JSON
-   against the field names assumed in `updateFromApi()`.
-3. Set a heating setpoint via `apiSetModeHold`/`apiSetModeManual` and verify:
-   - the `temperature` field is really hundredths-of-a-degree-C (ported
-     unchanged from the old driver's math, corroborated but not confirmed by
-     the community thread)
-   - what `temperatureType` (0 vs 1) actually means — currently hardcoded
-     to `1` as a guess
-   - the `mode` enum on read matches the assumed 1=Auto/2=Hold/3=Manual
-4. Decide what to do about the two features the old driver had that v2
-   doesn't obviously expose:
-   - `home`/away, sourced from `GroupAwayMode` in the old API — no v2
-     equivalent seen in the spec. Possibly needs a v1 call.
-   - Per-thermostat `MinTemp`/`MaxTemp` — not in v2 either. Currently just a
-     user-set preference default (`defaultMinTemp`) instead of a
-     device-reported value.
+1. Install both files on the hub, enable OAuth on the app, put the real
+   Client ID/Secret into its setup page, complete the authorize flow, confirm
+   `state.authToken` gets set in `oauthCallback()`.
+2. Call `apiListThermostats()` / `apiGetThermostat()` and sanity-check the
+   real JSON - field names are confirmed, but worth a look.
+3. Set a heating setpoint via `apiSetModeHold`/`apiSetModeManual` and figure
+   out the two genuinely undocumented pieces:
+   - what `temperatureType` (0 vs 1) actually means - try `apiGetAccount()`
+     first for a `temperatureScale` hint, then confirm by setting a known
+     value and checking what comes back / what the physical thermostat shows
+   - whether the `mode` enum on read really is 1=Auto/2=Hold/3=Manual
+4. Decide what to do about the two features the old driver had that v2's
+   `ThermostatModel` confirmably doesn't expose (checked the raw schema,
+   not just docs):
+   - `home`/away, sourced from `GroupAwayMode` in the old API - no v2 field.
+     Possibly needs a v1 call.
+   - Per-thermostat `MinTemp`/`MaxTemp` - not in v2's schema either.
+     Currently just a user-set preference default (`defaultMinTemp`).
 5. Optional new functionality once the core works: v1-only `EnergyLog`
    endpoints for usage history; auto-discovery already ships in the
    `devicesPage` checkbox list.
