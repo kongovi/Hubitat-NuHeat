@@ -374,6 +374,49 @@ Map apiGetAccount() {
 	return apiGet("/api/v2/Account")
 }
 
+//------------------------------------------------------------
+// v1 fallback: away-mode (home/away), for parity with the pre-migration
+// driver's "home" attribute (sourced from the old API's GroupAwayMode).
+// v2's ThermostatModel has neither an awayMode-equivalent field nor even a
+// groupId to look one up with (confirmed from the raw schema) - v1 has
+// both, confirmed from api.nam.mynuheat.com/swagger/v1/swagger.json:
+//   v1 ThermostatModel.groupId (string) - links a thermostat to its group
+//   v1 GroupModel.awayMode (boolean) - what we actually want
+// Patrick (Chemelex PM, on the GitHub migration thread) confirmed mixing
+// v1 and v2 calls against the same account is fine.
+//------------------------------------------------------------
+
+// serialNumber -> groupId rarely if ever changes, so this is cached in app
+// state after the first lookup rather than re-fetched every refresh cycle.
+private Map<String, String> groupIdBySerial() {
+	if (!state.groupIdBySerial) {
+		def thermostatsV1 = apiGet("/api/v1/Thermostat")
+		Map<String, String> mapping = [:]
+		(thermostatsV1 instanceof List ? thermostatsV1 : []).each { t ->
+			if (t.serialNumber && t.groupId) mapping[t.serialNumber as String] = t.groupId as String
+		}
+		state.groupIdBySerial = mapping
+	}
+	return state.groupIdBySerial
+}
+
+// Returns true/false, or null if the lookup itself failed/found nothing -
+// callers should treat null as "unknown," not as either home or away.
+Boolean apiGetGroupAwayMode(String serialNumber) {
+	String groupId = groupIdBySerial()[serialNumber]
+	if (!groupId) {
+		log.warn "No v1 groupId found for ${serialNumber} - can't determine away mode"
+		return null
+	}
+	def groups = apiGet("/api/v1/Group")
+	def match = (groups instanceof List ? groups : []).find { it.groupId == groupId }
+	if (!match) {
+		log.warn "No group ${groupId} found in /api/v1/Group response for ${serialNumber}"
+		return null
+	}
+	return match.awayMode as Boolean
+}
+
 // Request body field names below are confirmed against the live v2 schema
 // (components.schemas.ModeAuto/ModeHold/ModeManual), including
 // additionalProperties:false on all three - so these exact shapes, and

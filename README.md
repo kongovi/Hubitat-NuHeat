@@ -78,15 +78,37 @@ NuHeat's own developer docs at `https://api.mynuheat.com/`:
   (literal `Z`). Fixed to emit a literal `Z` since the time is already
   normalized to GMT.
 
+### Feature parity with the old driver
+
+Went through the old driver's device screens (Commands/Preferences/Device
+Info tabs) side by side with this one. Command buttons match exactly (same
+capability + custom command declarations). Two real gaps, both because v2's
+`ThermostatModel` simply doesn't return this data (confirmed from the raw
+schema):
+
+- **`home`/away** (old API's `GroupAwayMode`) - v2 has no equivalent field,
+  and no `groupId` to look one up with either. Restored via a v1 fallback:
+  `apiGetGroupAwayMode()` in the app uses v1's `ThermostatModel.groupId`
+  (cached in app state - group membership doesn't change) plus v1's
+  `GroupModel.awayMode`, called once per refresh alongside the main v2
+  status call.
+- **Per-thermostat `MinTemp`/`MaxTemp`** - not in v2 either. Both now have
+  configurable preference defaults (`defaultMinTemp`, `defaultMaxTemp`) as
+  a stand-in for the device-reported values the old driver showed - purely
+  informational, matching the old driver's own passive use of these (never
+  actually enforced/clamped in the old code either).
+
+What's intentionally *not* the same, by design: the driver no longer stores
+a NuHeat username/password or session ID at all (auth moved to the parent
+app's OAuth flow), and thermostat serial numbers are auto-assigned by the
+app's discovery step instead of manual entry.
+
 ### Still open
 
 - `mode=3` for Manual hasn't been independently observed via a read-back yet
   (1=Auto and 2=Hold both confirmed live). Very likely correct given the
   pattern and that `Mode/Manual` writes succeed the same way, but not yet
   directly verified the way 1 and 2 were.
-- `home`/away (old API's `GroupAwayMode`) and per-thermostat `MinTemp`/
-  `MaxTemp` - confirmed absent from v2's schema entirely, not just
-  undocumented. See "Next steps" below.
 
 ## Installation
 

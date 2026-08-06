@@ -13,18 +13,23 @@
  *  values converted to sensible real-world F temperatures matching each
  *  thermostat's actual isHeating state). Field names in updateFromApi() are
  *  confirmed against both the live v2 schema and real responses.
- *  `temperatureType` (see the parent app's TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS)
- *  is also now confirmed live: 0, not the more natural-seeming 1 - sending 1
- *  crashes the server with a 500. `mode`: 1=Auto and 2=Hold both confirmed
- *  live via read-back after real Mode/Auto and Mode/Hold calls; 3=Manual is
- *  a safe inference from the pattern (and Mode/Manual writes succeed the
- *  same way) but hasn't been independently observed via a read-back yet.
+ *  `temperatureType` (see the parent app's TEMPERATURE_TYPE_FLOOR_SENSOR) is
+ *  confirmed live: 0 (floor probe) works, 1 (ambient/air sensor) crashes the
+ *  server with a 500 - per NuHeat's own thermostat manual this selects which
+ *  physical sensor to regulate against, not a units flag. `mode`: 1=Auto and
+ *  2=Hold both confirmed live via read-back after real Mode/Auto and
+ *  Mode/Hold calls; 3=Manual is a safe inference from the pattern (and
+ *  Mode/Manual writes succeed the same way) but hasn't been independently
+ *  observed via a read-back yet.
  *
- *  Known gaps vs. the original driver, confirmed absent from the v2 schema
- *  (not just missing from docs - checked the raw OpenAPI spec):
- *   - "home"/away (from GroupAwayMode in the old API) - no v2 equivalent.
- *   - Per-thermostat MinTemp/MaxTemp - not in v2's ThermostatModel. Falls
- *     back to a configurable preference default instead.
+ *  Two things the old driver had that v2 doesn't return at all (confirmed
+ *  absent from the raw schema, not just undocumented):
+ *   - Per-thermostat MinTemp/MaxTemp - falls back to configurable preference
+ *     defaults instead of device-reported values.
+ *   - "home"/away (old API's GroupAwayMode) - v2 has no equivalent, not even
+ *     a groupId to look one up with. Restored via a v1 fallback instead (see
+ *     apiGetGroupAwayMode() in the parent app) - v1's ThermostatModel still
+ *     has groupId, and v1's GroupModel still has awayMode.
  */
 
 import groovy.time.TimeCategory
@@ -63,11 +68,13 @@ metadata {
 
 		attribute "supportedThermostatModes", "string"
 		attribute "scheduleStatus", "string"
+		attribute "home", "string"
 	}
 
 	preferences {
 		input "defaultHoldTime", "number", title: "Default hold time on setting heat setpoint (hours)", defaultValue: 1, range: "1..23"
 		input "defaultMinTemp", "number", title: "Minimum settable temperature (v2 API doesn't report this device-side)", defaultValue: 41
+		input "defaultMaxTemp", "number", title: "Maximum settable temperature (v2 API doesn't report this device-side)", defaultValue: 104
 		input "defaultHoldTemperature", "number", title: "Default indefinite hold temperature", defaultValue: 41
 		input "autoRefresh1", "bool", title: "Auto refresh (5 mins)", defaultValue: true
 		input name: "logEnable", type: "bool", title: "Enable debug logging", defaultValue: true
@@ -130,6 +137,15 @@ void refresh() {
 		updateFromApi(data)
 	} catch (e) {
 		log("Refresh failed: ${e}", sERROR)
+	}
+	// Separate try/catch: this is a v1 fallback layered on top of the v2
+	// status above, and a failure here (e.g. no groupId found) shouldn't
+	// block the main temperature/mode refresh from completing.
+	try {
+		Boolean away = parent.apiGetGroupAwayMode(device.deviceNetworkId)
+		if (away != null) sendEvent(name: "home", value: away ? "away" : "home")
+	} catch (e) {
+		log("Away-mode lookup failed: ${e}", sERROR)
 	}
 }
 
