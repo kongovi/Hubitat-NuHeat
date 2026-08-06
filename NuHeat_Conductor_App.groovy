@@ -205,7 +205,9 @@ def oauthCallback() {
 				// expires_in is in seconds per OAuth2 convention; back off 60s for clock skew.
 				state.tokenExpires = now() + (((resp.data.expires_in ?: 3600) as Long) * 1000L) - 60000L
 			} else {
-				log.error "Token endpoint response wasn't a parsed Map (got ${resp.data?.getClass()}) - see raw data logged above"
+				// getClass()/reflection calls are blocked in Hubitat's sandbox -
+				// the raw value logged above is enough to tell what came back.
+				log.error "Token endpoint response wasn't a parsed Map - see raw data logged above"
 			}
 		}
 	} catch (groovyx.net.http.HttpResponseException e) {
