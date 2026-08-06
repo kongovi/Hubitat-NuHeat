@@ -72,10 +72,27 @@ Steps:
    raw GitHub URL - same file-to-editor rule applies.)
 3. On the app you just saved: **⋮** menu (top right) → **OAuth** → **Enable
    OAuth In App** → **Update**.
-4. **Apps** → **Add User App** → **NuHeat Conductor** → enter your Client
-   ID/Secret from Chemelex → authorize with your NuHeat login.
-5. Select which thermostats to add, and finish the install - a child device
+4. **Apps** → **Add User App** → **NuHeat Conductor**. This opens the app's
+   first setup page, which asks for your **Client ID and Client Secret**
+   (the two values Chemelex issued you) - enter them here. This is a
+   Hubitat page; nothing has been sent to NuHeat yet at this point.
+5. Once both fields are filled in, a **"Connect to NuHeat"** link appears
+   on the same page. Tap it.
+6. This opens **NuHeat's own login page** in your browser (not a Hubitat
+   page) - this is where you enter your **NuHeat account email and
+   password**, the same ones you use in the NuHeat/Conductor mobile app.
+   Your NuHeat password is only ever typed into NuHeat's own site here; it
+   is never entered into Hubitat and never stored by this driver.
+7. After logging in, NuHeat redirects you back and the page should say
+   "Connected." Close it and return to the Hubitat app - it should now show
+   a **"Tap Next to choose thermostats"** page instead of the Client
+   ID/Secret form.
+8. Select which thermostats to add, and finish the install - a child device
    is created per thermostat.
+
+If you ever need to re-authorize (e.g. access was revoked on NuHeat's side),
+reopening the app skips straight to a **"Reconnect to NuHeat"** link -
+steps 6-7 again, no need to re-enter the Client ID/Secret.
 
 ## Known limitations
 
