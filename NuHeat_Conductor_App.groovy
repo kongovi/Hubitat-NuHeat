@@ -1,16 +1,31 @@
 /**
  *  NuHeat Conductor (Parent App)
  *
+ *  Licensed under the Apache License, Version 2.0 (the "License"); you may
+ *  not use this file except in compliance with the License. You may obtain
+ *  a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License. Full text: LICENSE in this repo; full
+ *  provenance details: NOTICE in this repo.
+ *
+ *  New code: the pre-migration driver this project replaces had no
+ *  OAuth-handling parent app at all (the old NuHeat API used a much simpler
+ *  username/password session model), so there was nothing to port here.
+ *  Written against NuHeat's OpenAPI v2 spec and Hubitat's own documented
+ *  OAuth pattern (docs2.hubitat.com/en/developer/app/oauth). See NOTICE for
+ *  one function that briefly used GPL-3.0-licensed code from a reference
+ *  app before being rewritten independently.
+ *
  *  Handles OAuth2 login against Chemelex's NuHeat OpenAPI (Authorization Code
  *  grant), token refresh, thermostat discovery, and authenticated API calls on
  *  behalf of child "NuHeat Thermostat" driver instances.
  *
- *  STATUS: scaffold. Written against the OpenAPI v2 Swagger spec and the
- *  community reverse-engineering notes in
- *  https://github.com/home-assistant/core/issues/175923, but NOT yet tested
- *  against a live account (no Client ID/Secret yet). Every place marked
- *  TODO/CONFIRM needs to be checked against a real response before this is
- *  trusted for anything but dry-run testing of the OAuth handshake.
+ *  STATUS: verified live against a real 3-thermostat account (2026-08-05) -
+ *  OAuth login, discovery, reads, all three write modes (Auto/Hold/Manual),
+ *  and the v1 home/away fallback are all confirmed working end-to-end.
  */
 
 import groovy.transform.Field
@@ -154,11 +169,21 @@ def devicesPage() {
 // mirrored from working community apps e.g. dJOS1475/Hubitat_Netatmo)
 //------------------------------------------------------------
 
-// Not a Hubitat platform builtin - every community app that calls this
-// defines it itself (confirmed in dJOS1475/Hubitat_Netatmo). Missed porting
-// it over the first time, which threw a MissingMethodException on first use.
-String toQueryString(Map m) {
-	return m.collect { k, v -> "${k}=${URLEncoder.encode(v.toString(), "UTF-8")}" }.join("&")
+// Not a Hubitat platform builtin - Hubitat's httpGet/httpPost/httpPut don't
+// auto-encode a Map body as a query string or form body, so callers have to
+// do it themselves. (First version of this method briefly borrowed the
+// implementation from a GPL-3.0-licensed reference app - see git history -
+// rewritten independently below to avoid that license entanglement, since
+// this repo is Apache-2.0 per the driver's original licensing lineage.)
+String toQueryString(Map params) {
+	StringBuilder sb = new StringBuilder()
+	params.each { key, value ->
+		if (sb.length() > 0) sb.append('&')
+		sb.append(URLEncoder.encode(key.toString(), 'UTF-8'))
+		sb.append('=')
+		sb.append(URLEncoder.encode(value.toString(), 'UTF-8'))
+	}
+	return sb.toString()
 }
 
 def oauthInitUrl() {

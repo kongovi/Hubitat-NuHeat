@@ -1,0 +1,49 @@
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+It is a derivative work with the following provenance:
+
+NuHeat_Thermostat_Driver.groovy
+--------------------------------
+Derived from nuheat-signature-thermostatHE.groovy in
+https://github.com/imnotbob/Hubitat-NuHeat, whose own header states:
+
+    NuHeat Signature Thermostat
+    Modified for HE by ERS 11/06/2020
+    Copyright 2016 ericvitale@gmail.com
+    Licensed under the Apache License, Version 2.0
+    Thanks to @erobertshaw for providing initial api URLs and initial code.
+
+Capability declarations, command signatures, and temperature-conversion
+math were carried over from that file largely unchanged, since those
+don't depend on which NuHeat API version is behind them. The network/auth
+layer was entirely rewritten (see below) since the legacy session-based
+API it used was retired by Chemelex in July 2026.
+
+NuHeat_Conductor_App.groovy
+----------------------------
+New code, written against NuHeat's OpenAPI v2 (api.nam.mynuheat.com) and
+Hubitat's own documented OAuth pattern
+(docs2.hubitat.com/en/developer/app/oauth). No code was carried over from
+the pre-migration driver, which had no equivalent (OAuth-handling parent
+app didn't exist in the old architecture).
+
+One function, an early version of toQueryString(), briefly used an
+implementation copied from dJOS1475/Hubitat_Netatmo
+(https://github.com/dJOS1475/Hubitat_Netatmo), which is GPL-3.0 licensed -
+incompatible with this repo's Apache-2.0 licensing. It was rewritten
+independently before this repo was made public; see git history for the
+original and replacement versions if you want to verify. No other code
+from that repository is used here - it served only as a reference for the
+general shape of a Hubitat OAuth2 client app, which is also documented
+directly by Hubitat (see the link above).
+
+Background and research
+------------------------
+Understanding of the NuHeat/Chemelex API migration (why the old driver
+broke, what changed, and several undocumented details like the meaning of
+the `temperatureType` and `mode` fields) drew on public discussion at
+https://github.com/home-assistant/core/issues/175923, including
+investigation shared there by GitHub user kilo-WATT and confirmation from
+Chemelex's Patrick Hendrickx. No code from that thread is included here;
+several of its assumptions (documented inline in the source where they
+apply) were independently verified or corrected against a live account
+during this project's development.

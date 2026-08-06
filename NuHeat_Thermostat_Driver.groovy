@@ -1,13 +1,34 @@
 /**
  *  NuHeat Thermostat (Child Driver)
  *
- *  Companion driver to the "NuHeat Conductor" parent app. Holds no
- *  credentials itself - all API calls are delegated to the parent app via
- *  parent.apiXxx(...), which owns the OAuth token and does the HTTP work.
+ *  Derivative work. Capability declarations, command signatures, and
+ *  temperature-conversion math are carried over from
+ *  nuheat-signature-thermostatHE.groovy in
+ *  https://github.com/imnotbob/Hubitat-NuHeat, whose own header states:
  *
- *  STATUS: ported from the pre-migration driver
- *  (github.com/imnotbob/Hubitat-NuHeat) with the network/auth layer replaced,
- *  now verified live against a real 3-thermostat account (2026-08-05).
+ *      NuHeat Signature Thermostat
+ *      Modified for HE by ERS 11/06/2020
+ *      Copyright 2016 ericvitale@gmail.com
+ *      Licensed under the Apache License, Version 2.0
+ *      Thanks to @erobertshaw for providing initial api URLs and initial code.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License"); you may
+ *  not use this file except in compliance with the License. You may obtain
+ *  a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License. Full text: LICENSE in this repo; full
+ *  provenance details: NOTICE in this repo.
+ *
+ *  Modified from the original: the entire network/auth layer was rewritten
+ *  (this file now holds no credentials at all - see NuHeat_Conductor_App.groovy,
+ *  the new parent app it delegates to via parent.apiXxx(...)), since the
+ *  legacy session-based API the original used was retired by Chemelex in
+ *  July 2026.
+ *
+ *  STATUS: verified live against a real 3-thermostat account (2026-08-05).
  *  Capability list, command surface, and temperature conversion math are
  *  carried over unchanged - confirmed correct live (raw hundredths-of-C
  *  values converted to sensible real-world F temperatures matching each

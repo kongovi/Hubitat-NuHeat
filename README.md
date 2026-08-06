@@ -6,6 +6,23 @@ migrated to the "Conductor" platform in July 2026. Background and API
 research: see conversation history; source of truth for the migration is
 [home-assistant/core#175923](https://github.com/home-assistant/core/issues/175923).
 
+## License & attribution
+
+Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)), matching
+the license the original driver was released under. Full provenance for
+every file - what's carried over, what's new, and one function that was
+rewritten to remove a GPL-3.0 entanglement before this repo went public -
+is in [NOTICE](NOTICE). Short version:
+
+- `NuHeat_Thermostat_Driver.groovy` is a derivative of
+  [imnotbob/Hubitat-NuHeat](https://github.com/imnotbob/Hubitat-NuHeat)
+  (itself building on work by ericvitale and @erobertshaw), which is
+  Apache-2.0 licensed at the file level. Capability declarations, commands,
+  and temperature-conversion math are carried over; the network/auth layer
+  is entirely new.
+- `NuHeat_Conductor_App.groovy` is new code - the old driver had no
+  equivalent OAuth-handling app at all.
+
 ## Status: fully verified live against a real 3-thermostat account (2026-08-05)
 
 OAuth login, thermostat discovery, reading state, all three write modes
