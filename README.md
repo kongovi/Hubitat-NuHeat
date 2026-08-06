@@ -77,11 +77,10 @@ NuHeat's own developer docs at `https://api.mynuheat.com/`:
 
 ### Still open
 
-- `mode`'s enum meaning is still an assumption. Live data confirms `1` shows
-  up when a thermostat is idling on its normal schedule (consistent with
-  1=Auto), but `2`=Hold and `3`=Manual haven't been independently observed
-  yet - worth checking after using `setHeatingSetpointWithHoldTime/Hours` and
-  `indefiniteHold` a few times and reading back what `mode` reports.
+- `mode=3` for Manual hasn't been independently observed via a read-back yet
+  (1=Auto and 2=Hold both confirmed live). Very likely correct given the
+  pattern and that `Mode/Manual` writes succeed the same way, but not yet
+  directly verified the way 1 and 2 were.
 - `home`/away (old API's `GroupAwayMode`) and per-thermostat `MinTemp`/
   `MaxTemp` - confirmed absent from v2's schema entirely, not just
   undocumented. See "Next steps" below.
@@ -131,10 +130,9 @@ to ignore or delete.
 
 ## Next steps
 
-1. Confirm the `mode` enum for Hold and Manual: after using
-   `setHeatingSetpointWithHoldTime/Hours` (Hold) and `indefiniteHold`
-   (Manual) a couple times, refresh and check the raw `mode` value logged -
-   see if it's really `2`/`3` as assumed.
+1. Optionally confirm `mode=3` for Manual: use `indefiniteHold`, then
+   refresh and check the raw `mode` value logged (1=Auto and 2=Hold are
+   already confirmed live).
 2. Let it run for a while as-is (auto-refresh every 5 min, OAuth token
    refresh handled automatically) and confirm nothing breaks over a longer
    stretch - e.g. that the one-time-use refresh token keeps rotating

@@ -15,8 +15,10 @@
  *  confirmed against both the live v2 schema and real responses.
  *  `temperatureType` (see the parent app's TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS)
  *  is also now confirmed live: 0, not the more natural-seeming 1 - sending 1
- *  crashes the server with a 500. `mode` is still an assumption (1=Auto
- *  confirmed live; 2=Hold/3=Manual not yet independently observed).
+ *  crashes the server with a 500. `mode`: 1=Auto and 2=Hold both confirmed
+ *  live via read-back after real Mode/Auto and Mode/Hold calls; 3=Manual is
+ *  a safe inference from the pattern (and Mode/Manual writes succeed the
+ *  same way) but hasn't been independently observed via a read-back yet.
  *
  *  Known gaps vs. the original driver, confirmed absent from the v2 schema
  *  (not just missing from docs - checked the raw OpenAPI spec):
