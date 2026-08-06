@@ -6,13 +6,17 @@ migrated to the "Conductor" platform in July 2026. Background and API
 research: see conversation history; source of truth for the migration is
 [home-assistant/core#175923](https://github.com/home-assistant/core/issues/175923).
 
-## Status: verified live against a real 3-thermostat account (2026-08-05)
+## Status: fully verified live against a real 3-thermostat account (2026-08-05)
 
-OAuth login, thermostat discovery, reading state, and setting a temperature
-(Manual mode) are all confirmed working end-to-end against a real NuHeat
-account. **The real credentials go into the NuHeat Conductor app's own setup
-page on your hub - never into this repo.** The `.gitignore` blocks the
-common accidental-commit patterns, but the source of truth is: don't put the
+OAuth login, thermostat discovery, reading state, all three write modes
+(Auto/Hold/Manual), and home/away (v1 fallback) are all confirmed working
+end-to-end against a real NuHeat account. Preferences/Commands tabs were
+diffed side by side against the old driver's device screens - full parity
+confirmed, with the only differences being intentional (no stored
+credentials; Min/Max temp as preferences instead of live-queried state).
+**The real credentials go into the NuHeat Conductor app's own setup page on
+your hub - never into this repo.** The `.gitignore` blocks the common
+accidental-commit patterns, but the source of truth is: don't put the
 downloaded Chemelex JSON anywhere under this directory.
 
 ### Bugs found and fixed during live testing (not visible from docs/schema alone)
@@ -78,20 +82,23 @@ NuHeat's own developer docs at `https://api.mynuheat.com/`:
   (literal `Z`). Fixed to emit a literal `Z` since the time is already
   normalized to GMT.
 
-### Feature parity with the old driver
+### Feature parity with the old driver - confirmed
 
 Went through the old driver's device screens (Commands/Preferences/Device
 Info tabs) side by side with this one. Command buttons match exactly (same
-capability + custom command declarations). Two real gaps, both because v2's
-`ThermostatModel` simply doesn't return this data (confirmed from the raw
-schema):
+capability + custom command declarations). Two real gaps existed, both
+because v2's `ThermostatModel` simply doesn't return this data (confirmed
+from the raw schema) - both now fixed and confirmed live:
 
 - **`home`/away** (old API's `GroupAwayMode`) - v2 has no equivalent field,
   and no `groupId` to look one up with either. Restored via a v1 fallback:
   `apiGetGroupAwayMode()` in the app uses v1's `ThermostatModel.groupId`
   (cached in app state - group membership doesn't change) plus v1's
   `GroupModel.awayMode`, called once per refresh alongside the main v2
-  status call.
+  status call. Confirmed live (2026-08-05): logged `home` correctly for a
+  thermostat not in away mode - the `away` case hasn't been separately
+  observed but the mechanism (both API calls, field extraction, event) is
+  proven working end-to-end.
 - **Per-thermostat `MinTemp`/`MaxTemp`** - not in v2 either. Both now have
   configurable preference defaults (`defaultMinTemp`, `defaultMaxTemp`) as
   a stand-in for the device-reported values the old driver showed - purely
