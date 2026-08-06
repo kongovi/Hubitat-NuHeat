@@ -151,9 +151,10 @@ void updateFromApi(Map data) {
 	String scale = getTemperatureScale()
 
 	def temp = setpointToTemperature(data.currentTemperature as Integer)
-	sendEvent(name: "temperature", value: temp, unit: scale)
-
 	def setPoint = setpointToTemperature(data.setPointTemperature as Integer)
+	log("Readable: current=${temp}${scale}, setpoint=${setPoint}${scale}, mode=${data.mode}, heating=${data.isHeating}", sINFO)
+
+	sendEvent(name: "temperature", value: temp, unit: scale)
 	sendEvent(name: "heatingSetpoint", value: setPoint, unit: scale)
 	sendEvent(name: "thermostatSetpoint", value: setPoint, unit: scale)
 

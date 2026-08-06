@@ -32,10 +32,13 @@ downloaded Chemelex JSON anywhere under this directory.
 - **`getClass()` is blocked by Hubitat's sandbox** (reflection calls are
   disallowed) - a diagnostic line calling it failed at save-time with
   `Expression [MethodCallExpression] is not allowed`.
-- **`temperatureType` really is `0`, not `1`** - confirmed live: `1` (the
-  more natural-seeming guess) causes a 500 Internal Server Error on both
-  `Mode/Hold` and `Mode/Manual`; `0` with the identical hundredths-of-°C
-  temperature value succeeds immediately.
+- **`temperatureType` isn't a units flag at all** - initially assumed
+  Celsius-vs-Fahrenheit, but per NuHeat's own thermostat operation manual
+  it actually selects which physical sensor to regulate against: `0` =
+  floor probe, `1` = built-in ambient/air sensor. `0` (floor) is what these
+  floor-heating thermostats should use, and is confirmed live to work;
+  `1` (ambient) causes a 500 - plausibly because these units don't have an
+  air sensor enabled, not because of a units mismatch.
 
 ### Confirmed against live sources (not just AI-summarized docs)
 

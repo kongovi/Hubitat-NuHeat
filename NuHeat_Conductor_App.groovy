@@ -382,33 +382,50 @@ Map apiGetAccount() {
 //   ModeHold:   { serialNumber, temperature, holdUntil, temperatureType }
 //   ModeManual: { serialNumber, temperature, temperatureType }
 //
-// CONFIRMED live against a real account (2026-08-05): temperatureType=1
-// with an otherwise-correct hundredths-of-a-degree-C temperature (2666 for
-// 80F/26.66C) produced a 500 Internal Server Error on both Mode/Hold and
-// Mode/Manual (Mode/Auto, which sends no temperature field, always
-// succeeded). Switching only temperatureType to 0, same 2666 value,
-// succeeded immediately (204) on Mode/Manual. So: 0 is the correct enum
-// value for hundredths-of-a-degree-C, despite "1" being the more natural
-// guess - this isn't documented anywhere, it's an empirical result.
-@Field static final Integer TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS = 0
+// temperatureType is NOT a units flag (Celsius vs Fahrenheit) - it's which
+// PHYSICAL SENSOR the thermostat regulates against, per NuHeat's own
+// thermostat operation manual (nuheat.com/docs/.../home-thermostat-op...):
+//   0 = Floor sensor  - regulate to the in-floor probe's reading (the
+//       normal mode for floor heating, and what this driver always uses)
+//   1 = Ambient sensor - regulate to the thermostat's built-in room-air
+//       sensor instead
+// This reframes the 2026-08-05 live-testing result: temperatureType=1
+// producing a 500 on both Mode/Hold and Mode/Manual (Mode/Auto, which sends
+// no temperature field, always succeeded) is much more plausibly a
+// crash from asking the backend to regulate against an ambient sensor
+// these floor-only thermostats don't have enabled, than a units bug - a
+// genuine validation failure would come back as a documented 400 with a
+// `messages` body, not a bare 500. The value (0) that turned out to work
+// is unchanged; only the explanation for why was wrong before.
+@Field static final Integer TEMPERATURE_TYPE_FLOOR_SENSOR = 0
 
 void apiSetModeAuto(String serialNumber) {
 	apiPut("/api/v2/Mode/Auto", [serialNumber: serialNumber])
 }
 
+// Logging-only convenience - not used for any actual conversion math, just
+// makes "temperature: 2666" readable in Logs as "26.66C / 80F" alongside it.
+String hundredthsCToReadable(Integer value) {
+	Double c = value / 100.0
+	Double f = c * 1.8 + 32.0
+	return "${String.format('%.2f', c)}C / ${Math.round(f)}F"
+}
+
 void apiSetModeHold(String serialNumber, Integer setpointHundredthsC, String holdUntilIso) {
+	log.info "Setting ${serialNumber} to Hold at ${hundredthsCToReadable(setpointHundredthsC)} (raw=${setpointHundredthsC}) until ${holdUntilIso}"
 	apiPut("/api/v2/Mode/Hold", [
 		serialNumber: serialNumber,
 		temperature: setpointHundredthsC,
 		holdUntil: holdUntilIso,
-		temperatureType: TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS,
+		temperatureType: TEMPERATURE_TYPE_FLOOR_SENSOR,
 	])
 }
 
 void apiSetModeManual(String serialNumber, Integer setpointHundredthsC) {
+	log.info "Setting ${serialNumber} to Manual at ${hundredthsCToReadable(setpointHundredthsC)} (raw=${setpointHundredthsC})"
 	apiPut("/api/v2/Mode/Manual", [
 		serialNumber: serialNumber,
 		temperature: setpointHundredthsC,
-		temperatureType: TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS,
+		temperatureType: TEMPERATURE_TYPE_FLOOR_SENSOR,
 	])
 }
