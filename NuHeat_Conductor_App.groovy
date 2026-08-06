@@ -198,11 +198,19 @@ def oauthCallback() {
 			contentType: "application/x-www-form-urlencoded",
 			body: tokenParams,
 		]) { resp ->
-			state.authToken = resp.data.access_token
-			state.refreshToken = resp.data.refresh_token
-			// expires_in is in seconds per OAuth2 convention; back off 60s for clock skew.
-			state.tokenExpires = now() + (((resp.data.expires_in ?: 3600) as Long) * 1000L) - 60000L
+			log.info "Token endpoint response: status=${resp.status} contentType=${resp.contentType} data=${resp.data}"
+			if (resp.data instanceof Map) {
+				state.authToken = resp.data.access_token
+				state.refreshToken = resp.data.refresh_token
+				// expires_in is in seconds per OAuth2 convention; back off 60s for clock skew.
+				state.tokenExpires = now() + (((resp.data.expires_in ?: 3600) as Long) * 1000L) - 60000L
+			} else {
+				log.error "Token endpoint response wasn't a parsed Map (got ${resp.data?.getClass()}) - see raw data logged above"
+			}
 		}
+	} catch (groovyx.net.http.HttpResponseException e) {
+		log.error "Token exchange failed: status=${e.getStatusCode()} body=${e.getResponse()?.getData()}"
+		return render(contentType: "text/html", data: "<p>Token exchange failed - check the app logs.</p>")
 	} catch (e) {
 		log.error "Token exchange failed: ${e}"
 		return render(contentType: "text/html", data: "<p>Token exchange failed - check the app logs.</p>")
