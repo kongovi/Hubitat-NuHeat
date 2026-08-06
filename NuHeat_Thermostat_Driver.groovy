@@ -5,15 +5,18 @@
  *  credentials itself - all API calls are delegated to the parent app via
  *  parent.apiXxx(...), which owns the OAuth token and does the HTTP work.
  *
- *  STATUS: scaffold, ported from the pre-migration driver
- *  (github.com/imnotbob/Hubitat-NuHeat) with the network/auth layer replaced.
+ *  STATUS: ported from the pre-migration driver
+ *  (github.com/imnotbob/Hubitat-NuHeat) with the network/auth layer replaced,
+ *  now verified live against a real 3-thermostat account (2026-08-05).
  *  Capability list, command surface, and temperature conversion math are
- *  carried over unchanged - those don't depend on which API version is
- *  behind them. Field names in updateFromApi() are confirmed against the
- *  live v2 schema (api.nam.mynuheat.com/swagger/v2/swagger.json); the two
- *  things that schema genuinely can't tell us - what the `mode` values and
- *  `temperatureType` values mean - are still guesses. See TODOs below and
- *  in the parent app.
+ *  carried over unchanged - confirmed correct live (raw hundredths-of-C
+ *  values converted to sensible real-world F temperatures matching each
+ *  thermostat's actual isHeating state). Field names in updateFromApi() are
+ *  confirmed against both the live v2 schema and real responses.
+ *  `temperatureType` (see the parent app's TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS)
+ *  is also now confirmed live: 0, not the more natural-seeming 1 - sending 1
+ *  crashes the server with a 500. `mode` is still an assumption (1=Auto
+ *  confirmed live; 2=Hold/3=Manual not yet independently observed).
  *
  *  Known gaps vs. the original driver, confirmed absent from the v2 schema
  *  (not just missing from docs - checked the raw OpenAPI spec):

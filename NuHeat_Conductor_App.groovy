@@ -382,18 +382,14 @@ Map apiGetAccount() {
 //   ModeHold:   { serialNumber, temperature, holdUntil, temperatureType }
 //   ModeManual: { serialNumber, temperature, temperatureType }
 //
-// LIVE EXPERIMENT (2026-08-05): temperatureType=1 with temperature as
-// hundredths-of-a-degree-C (e.g. 2666 for 80F/26.66C) produced an identical
-// 500 Internal Server Error with an empty body on BOTH Mode/Hold and
-// Mode/Manual - Mode/Auto (no temperature field at all) succeeds fine, so
-// the failure is specific to sending temperature+temperatureType together,
-// not to any one endpoint. Trying the other enum value next as the cheapest
-// next diagnostic step, keeping the same hundredths-of-C value scale.
-// If this ALSO 500s identically, that would point away from temperatureType
-// being the cause and toward the numeric SCALE of `temperature` itself
-// being wrong (e.g. v2 may expect a small plain-degree integer like 80,
-// not a hundredths-scaled 2666 - v1's hundredths convention may not carry
-// over to v2 now that temperatureType exists to make the scale explicit).
+// CONFIRMED live against a real account (2026-08-05): temperatureType=1
+// with an otherwise-correct hundredths-of-a-degree-C temperature (2666 for
+// 80F/26.66C) produced a 500 Internal Server Error on both Mode/Hold and
+// Mode/Manual (Mode/Auto, which sends no temperature field, always
+// succeeded). Switching only temperatureType to 0, same 2666 value,
+// succeeded immediately (204) on Mode/Manual. So: 0 is the correct enum
+// value for hundredths-of-a-degree-C, despite "1" being the more natural
+// guess - this isn't documented anywhere, it's an empirical result.
 @Field static final Integer TEMPERATURE_TYPE_CELSIUS_HUNDREDTHS = 0
 
 void apiSetModeAuto(String serialNumber) {

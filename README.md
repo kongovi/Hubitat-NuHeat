@@ -6,14 +6,36 @@ migrated to the "Conductor" platform in July 2026. Background and API
 research: see conversation history; source of truth for the migration is
 [home-assistant/core#175923](https://github.com/home-assistant/core/issues/175923).
 
-## Status: scaffold, untested against a live account
+## Status: verified live against a real 3-thermostat account (2026-08-05)
 
-Chemelex has issued a Client ID/Secret (Authorization Code grant,
-`openapi`+`offline_access`+`openid` scope). **The real credentials go into
-the NuHeat Conductor app's own setup page on your hub - never into this
-repo.** The `.gitignore` blocks the common accidental-commit patterns, but
-the source of truth is: don't put the downloaded Chemelex JSON anywhere
-under this directory.
+OAuth login, thermostat discovery, reading state, and setting a temperature
+(Manual mode) are all confirmed working end-to-end against a real NuHeat
+account. **The real credentials go into the NuHeat Conductor app's own setup
+page on your hub - never into this repo.** The `.gitignore` blocks the
+common accidental-commit patterns, but the source of truth is: don't put the
+downloaded Chemelex JSON anywhere under this directory.
+
+### Bugs found and fixed during live testing (not visible from docs/schema alone)
+
+- **The actual "No token received" root cause**: `contentType:
+  "application/x-www-form-urlencoded"` on the token-exchange POST doesn't
+  just set the outgoing header - it also tells Hubitat how to *parse the
+  response*, overriding the server's real `Content-Type: application/json`.
+  The token response was valid JSON the whole time; it was being force-
+  decoded as form data instead, silently losing every field. Fixed by using
+  `requestContentType` (request-only) with a manually pre-encoded body,
+  matching the pattern `apiPut()` already used correctly for JSON.
+- **`toQueryString()` isn't a Hubitat builtin** - copied the call from a
+  reference app (dJOS1475/Hubitat_Netatmo) without noticing that app defines
+  the helper itself. Threw `MissingMethodException` on the very first OAuth
+  attempt.
+- **`getClass()` is blocked by Hubitat's sandbox** (reflection calls are
+  disallowed) - a diagnostic line calling it failed at save-time with
+  `Expression [MethodCallExpression] is not allowed`.
+- **`temperatureType` really is `0`, not `1`** - confirmed live: `1` (the
+  more natural-seeming guess) causes a 500 Internal Server Error on both
+  `Mode/Hold` and `Mode/Manual`; `0` with the identical hundredths-of-°C
+  temperature value succeeds immediately.
 
 ### Confirmed against live sources (not just AI-summarized docs)
 
@@ -53,14 +75,16 @@ NuHeat's own developer docs at `https://api.mynuheat.com/`:
   (literal `Z`). Fixed to emit a literal `Z` since the time is already
   normalized to GMT.
 
-### Still genuinely unverifiable without a live login
+### Still open
 
-The v2 schema declares `temperatureType` as an enum `[0, 1]` with no
-description anywhere, and `mode` as a plain `int32` with no enum ref at all -
-these aren't gaps in this review, they're gaps in NuHeat's own published
-schema. `apiGetAccount()` (returns `temperatureScale`, e.g. "F"/"C") is
-wired up as a diagnostic to help pin down `temperatureType` empirically once
-you're testing live.
+- `mode`'s enum meaning is still an assumption. Live data confirms `1` shows
+  up when a thermostat is idling on its normal schedule (consistent with
+  1=Auto), but `2`=Hold and `3`=Manual haven't been independently observed
+  yet - worth checking after using `setHeatingSetpointWithHoldTime/Hours` and
+  `indefiniteHold` a few times and reading back what `mode` reports.
+- `home`/away (old API's `GroupAwayMode`) and per-thermostat `MinTemp`/
+  `MaxTemp` - confirmed absent from v2's schema entirely, not just
+  undocumented. See "Next steps" below.
 
 ## Installation
 
@@ -107,23 +131,21 @@ to ignore or delete.
 
 ## Next steps
 
-1. Complete the install/authorize steps above, confirm `state.authToken`
-   gets set in `oauthCallback()`.
-2. Call `apiListThermostats()` / `apiGetThermostat()` and sanity-check the
-   real JSON - field names are confirmed, but worth a look.
-3. Set a heating setpoint via `apiSetModeHold`/`apiSetModeManual` and figure
-   out the two genuinely undocumented pieces:
-   - what `temperatureType` (0 vs 1) actually means - try `apiGetAccount()`
-     first for a `temperatureScale` hint, then confirm by setting a known
-     value and checking what comes back / what the physical thermostat shows
-   - whether the `mode` enum on read really is 1=Auto/2=Hold/3=Manual
-4. Decide what to do about the two features the old driver had that v2's
+1. Confirm the `mode` enum for Hold and Manual: after using
+   `setHeatingSetpointWithHoldTime/Hours` (Hold) and `indefiniteHold`
+   (Manual) a couple times, refresh and check the raw `mode` value logged -
+   see if it's really `2`/`3` as assumed.
+2. Let it run for a while as-is (auto-refresh every 5 min, OAuth token
+   refresh handled automatically) and confirm nothing breaks over a longer
+   stretch - e.g. that the one-time-use refresh token keeps rotating
+   correctly.
+3. Decide what to do about the two features the old driver had that v2's
    `ThermostatModel` confirmably doesn't expose (checked the raw schema,
    not just docs):
    - `home`/away, sourced from `GroupAwayMode` in the old API - no v2 field.
      Possibly needs a v1 call.
    - Per-thermostat `MinTemp`/`MaxTemp` - not in v2's schema either.
      Currently just a user-set preference default (`defaultMinTemp`).
-5. Optional new functionality once the core works: v1-only `EnergyLog`
+4. Optional new functionality once the core works: v1-only `EnergyLog`
    endpoints for usage history; auto-discovery already ships in the
    `devicesPage` checkbox list.
