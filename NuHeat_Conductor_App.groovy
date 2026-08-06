@@ -154,6 +154,13 @@ def devicesPage() {
 // mirrored from working community apps e.g. dJOS1475/Hubitat_Netatmo)
 //------------------------------------------------------------
 
+// Not a Hubitat platform builtin - every community app that calls this
+// defines it itself (confirmed in dJOS1475/Hubitat_Netatmo). Missed porting
+// it over the first time, which threw a MissingMethodException on first use.
+String toQueryString(Map m) {
+	return m.collect { k, v -> "${k}=${URLEncoder.encode(v.toString(), "UTF-8")}" }.join("&")
+}
+
 def oauthInitUrl() {
 	state.oauthInitState = UUID.randomUUID().toString()
 
