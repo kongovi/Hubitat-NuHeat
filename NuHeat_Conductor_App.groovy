@@ -193,10 +193,19 @@ def oauthCallback() {
 	]
 
 	try {
+		// requestContentType (not contentType) is deliberate: contentType sets
+		// BOTH the outgoing request's Content-Type AND how Hubitat parses the
+		// response, overriding the server's real Content-Type header. That was
+		// the actual "No token received" bug - the response was valid JSON
+		// (confirmed live: access_token/refresh_token/expires_in all present)
+		// but got force-parsed as form-urlencoded instead, since we'd set
+		// contentType to application/x-www-form-urlencoded for the request.
+		// Manually encoding the body sidesteps relying on Map auto-encoding
+		// under requestContentType, matching the pattern apiPut() already uses.
 		httpPost([
 			uri: "${IDENTITY_BASE}${TOKEN_PATH}",
-			contentType: "application/x-www-form-urlencoded",
-			body: tokenParams,
+			requestContentType: "application/x-www-form-urlencoded",
+			body: toQueryString(tokenParams),
 		]) { resp ->
 			log.info "Token endpoint response: status=${resp.status} contentType=${resp.contentType} data=${resp.data}"
 			if (resp.data instanceof Map) {
@@ -238,11 +247,18 @@ Boolean refreshAccessToken() {
 	]
 
 	try {
+		// See the matching comment in oauthCallback() - requestContentType (not
+		// contentType) and a pre-encoded body, so the real JSON response
+		// doesn't get force-parsed as form-urlencoded.
 		httpPost([
 			uri: "${IDENTITY_BASE}${TOKEN_PATH}",
-			contentType: "application/x-www-form-urlencoded",
-			body: tokenParams,
+			requestContentType: "application/x-www-form-urlencoded",
+			body: toQueryString(tokenParams),
 		]) { resp ->
+			if (!(resp.data instanceof Map)) {
+				log.error "Refresh response wasn't a parsed Map: ${resp.data}"
+				return
+			}
 			state.authToken = resp.data.access_token
 			// This client's refreshTokenUsage=1 (OneTimeOnly, confirmed from the
 			// Chemelex-issued client JSON): the server rotates the refresh token
