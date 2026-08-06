@@ -127,12 +127,13 @@ a NuHeat username/password or session ID at all (auth moved to the parent
 app's OAuth flow), and thermostat serial numbers are auto-assigned by the
 app's discovery step instead of manual entry.
 
-### Still open
+### Nothing left open
 
-- `mode=3` for Manual hasn't been independently observed via a read-back yet
-  (1=Auto and 2=Hold both confirmed live). Very likely correct given the
-  pattern and that `Mode/Manual` writes succeed the same way, but not yet
-  directly verified the way 1 and 2 were.
+`mode=3` for Manual confirmed live (2026-08-05): read back `mode:3,
+setPointTemperature:2111` after a real `Mode/Manual` call setting 70°F -
+matches exactly. `mode` is now fully confirmed for all three states
+(1=Auto, 2=Hold, 3=Manual), same as `temperatureType`, `home`/away, and
+everything else tracked in this document.
 
 ## Installation
 
@@ -179,20 +180,13 @@ to ignore or delete.
 
 ## Next steps
 
-1. Optionally confirm `mode=3` for Manual: use `indefiniteHold`, then
-   refresh and check the raw `mode` value logged (1=Auto and 2=Hold are
-   already confirmed live).
-2. Let it run for a while as-is (auto-refresh every 5 min, OAuth token
+Everything tracked in this document as an open question is now resolved and
+confirmed live. What's left is optional:
+
+1. Let it run for a while as-is (auto-refresh every 5 min, OAuth token
    refresh handled automatically) and confirm nothing breaks over a longer
    stretch - e.g. that the one-time-use refresh token keeps rotating
    correctly.
-3. Decide what to do about the two features the old driver had that v2's
-   `ThermostatModel` confirmably doesn't expose (checked the raw schema,
-   not just docs):
-   - `home`/away, sourced from `GroupAwayMode` in the old API - no v2 field.
-     Possibly needs a v1 call.
-   - Per-thermostat `MinTemp`/`MaxTemp` - not in v2's schema either.
-     Currently just a user-set preference default (`defaultMinTemp`).
-4. Optional new functionality once the core works: v1-only `EnergyLog`
-   endpoints for usage history; auto-discovery already ships in the
-   `devicesPage` checkbox list.
+2. Optional new functionality, not needed for parity with the old driver:
+   v1-only `EnergyLog` endpoints for usage history; auto-discovery already
+   ships in the `devicesPage` checkbox list.

@@ -37,11 +37,10 @@
  *  `temperatureType` (see the parent app's TEMPERATURE_TYPE_FLOOR_SENSOR) is
  *  confirmed live: 0 (floor probe) works, 1 (ambient/air sensor) crashes the
  *  server with a 500 - per NuHeat's own thermostat manual this selects which
- *  physical sensor to regulate against, not a units flag. `mode`: 1=Auto and
- *  2=Hold both confirmed live via read-back after real Mode/Auto and
- *  Mode/Hold calls; 3=Manual is a safe inference from the pattern (and
- *  Mode/Manual writes succeed the same way) but hasn't been independently
- *  observed via a read-back yet.
+ *  physical sensor to regulate against, not a units flag. `mode`: 1=Auto,
+ *  2=Hold, and 3=Manual are all confirmed live via read-back after real
+ *  Mode/Auto, Mode/Hold, and Mode/Manual calls - nothing here is still an
+ *  assumption.
  *
  *  Two things the old driver had that v2 doesn't return at all (confirmed
  *  absent from the raw schema, not just undocumented):
