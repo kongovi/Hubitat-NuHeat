@@ -85,7 +85,7 @@ metadata {
 
 void log(String data, String type) {
 	if (!logEnable) return
-	String ndata = "NuHeat -- ${device.label} -- ${data ?: ''}"
+	String ndata = "NuHeat -- ${device.displayName} -- ${data ?: ''}"
 	switch (type?.toUpperCase()) {
 		case sTRACE: log.trace ndata; break
 		case sDEBUG: log.debug ndata; break
@@ -143,7 +143,12 @@ void refresh() {
 	// block the main temperature/mode refresh from completing.
 	try {
 		Boolean away = parent.apiGetGroupAwayMode(device.deviceNetworkId)
-		if (away != null) sendEvent(name: "home", value: away ? "away" : "home")
+		if (away != null) {
+			log("Away-mode lookup: ${away ? 'away' : 'home'}", sINFO)
+			sendEvent(name: "home", value: away ? "away" : "home")
+		} else {
+			log("Away-mode lookup returned null (no groupId or group match found - see app logs)", sWARN)
+		}
 	} catch (e) {
 		log("Away-mode lookup failed: ${e}", sERROR)
 	}

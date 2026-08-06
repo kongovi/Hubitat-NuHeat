@@ -391,11 +391,13 @@ Map apiGetAccount() {
 private Map<String, String> groupIdBySerial() {
 	if (!state.groupIdBySerial) {
 		def thermostatsV1 = apiGet("/api/v1/Thermostat")
+		log.info "Raw /api/v1/Thermostat response (for groupId mapping): ${thermostatsV1}"
 		Map<String, String> mapping = [:]
 		(thermostatsV1 instanceof List ? thermostatsV1 : []).each { t ->
 			if (t.serialNumber && t.groupId) mapping[t.serialNumber as String] = t.groupId as String
 		}
 		state.groupIdBySerial = mapping
+		log.info "Built groupId mapping: ${mapping}"
 	}
 	return state.groupIdBySerial
 }
@@ -409,6 +411,7 @@ Boolean apiGetGroupAwayMode(String serialNumber) {
 		return null
 	}
 	def groups = apiGet("/api/v1/Group")
+	log.info "Raw /api/v1/Group response: ${groups}"
 	def match = (groups instanceof List ? groups : []).find { it.groupId == groupId }
 	if (!match) {
 		log.warn "No group ${groupId} found in /api/v1/Group response for ${serialNumber}"
