@@ -130,11 +130,22 @@ void installed() {
 	List<String> supportedThermostatModes = ["heat"] // matches HE capability set (no "emergency heat")
 	sendEvent(name: "supportedThermostatModes", value: supportedThermostatModes, displayed: false)
 	sendEvent(name: "thermostatMode", value: "heat")
+	// Child devices created via the parent app's addChildDevice() only ever
+	// get installed() called automatically, never updated() - there's no
+	// "user saves a preferences form" moment in that flow, unlike a device
+	// added through Hubitat's normal add-device UI. Without this, the
+	// refresh schedule set up in updated() would never get created at all
+	// until someone happened to open this device's Preferences and hit Save.
+	updated()
 }
 
 void updated() {
 	unschedule()
-	if (autoRefresh1) {
+	// autoRefresh1 defaults to true in the UI, but that default isn't
+	// necessarily committed to the actual setting until Preferences has
+	// been saved at least once - during installed()'s call to updated(),
+	// it can still be null. Treat "not explicitly turned off" as "on."
+	if (autoRefresh1 != false) {
 		log("Scheduling auto refresh every 5 minutes.", sINFO)
 		runEvery5Minutes(refresh)
 	}
