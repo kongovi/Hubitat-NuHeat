@@ -34,10 +34,11 @@
  *  values converted to sensible real-world F temperatures matching each
  *  thermostat's actual isHeating state). Field names in updateFromApi() are
  *  confirmed against both the live v2 schema and real responses.
- *  `temperatureType` (see the parent app's TEMPERATURE_TYPE_FLOOR_SENSOR) is
- *  confirmed live: 0 (floor probe) works, 1 (ambient/air sensor) crashes the
- *  server with a 500 - per NuHeat's own thermostat manual this selects which
- *  physical sensor to regulate against, not a units flag. `mode`: 1=Auto,
+ *  `temperatureType` (see the parent app's TEMPERATURE_TYPE_ABSOLUTE): 0 =
+ *  Absolute (the value is the setpoint, which is what this driver sends), 1 =
+ *  Relative (the value is a delta added to the room temperature) - per
+ *  NuHeat's v2 spec. Sending 1 with an absolute value crashes the server
+ *  with a 500, as seen live. `mode`: 1=Auto,
  *  2=Hold, and 3=Manual are all confirmed live via read-back after real
  *  Mode/Auto, Mode/Hold, and Mode/Manual calls - nothing here is still an
  *  assumption.
@@ -167,11 +168,15 @@ void refresh() {
 		Map data = parent.apiGetThermostat(device.deviceNetworkId)
 		updateFromApi(data)
 	} catch (e) {
-		log("Refresh failed: ${e}", sERROR)
+		// If the login has expired the app has already logged one clear error;
+		// don't add two more per thermostat every 5 minutes.
+		log("Refresh failed: ${e}", sWARN)
+		return
 	}
 	// Separate try/catch: this is a v1 fallback layered on top of the v2
 	// status above, and a failure here (e.g. no groupId found) shouldn't
-	// block the main temperature/mode refresh from completing.
+	// block the main temperature/mode refresh from completing. (It is only
+	// reached if the main refresh worked - if that failed, this would too.)
 	try {
 		Boolean away = parent.apiGetGroupAwayMode(device.deviceNetworkId)
 		if (away != null) {

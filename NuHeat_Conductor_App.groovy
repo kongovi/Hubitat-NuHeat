@@ -118,7 +118,12 @@ def authPage() {
 
 	return dynamicPage(name: "authPage", nextPage: "devicesPage") {
 		section() {
-			paragraph "Connected to NuHeat. Tap Next to choose thermostats."
+			if (state.needsReauth) {
+				String since = state.reauthSince ? new Date(state.reauthSince as Long).format("yyyy-MM-dd HH:mm", location.timeZone) : "an unknown time"
+				paragraph "<b>Your NuHeat login has expired</b> (since ${since}), so your thermostats are no longer updating. Tap <b>Reconnect to NuHeat</b> below and sign in again - your devices and settings are kept."
+			} else {
+				paragraph "Connected to NuHeat. Tap Next to choose thermostats."
+			}
 		}
 		section("Re-authorize if needed") {
 			href url: oauthInitUrl(), style: "external", required: false, title: "Reconnect to NuHeat", description: ""
@@ -186,15 +191,46 @@ String toQueryString(Map params) {
 	return sb.toString()
 }
 
+// A new nonce is minted every time a setup page containing a sign-in link is
+// drawn, which can happen more than once before the user finishes logging in
+// (second tab, refresh, Hubitat re-rendering the page). Tracking only the
+// latest one meant any earlier link failed with "state mismatch" even though
+// the login itself was fine. So keep every recent nonce, accept any of them
+// once, and expire them after an hour.
+@Field static final Long OAUTH_NONCE_TTL_MS = 3600000L
+@Field static final Integer OAUTH_NONCE_MAX = 20
+
+private void rememberOAuthNonce(String nonce) {
+	Long t = now()
+	Map nonces = ((state.oauthNonces ?: [:]) as Map).findAll { k, v -> (v as Long) > (t - OAUTH_NONCE_TTL_MS) }
+	if (nonces.size() >= OAUTH_NONCE_MAX) {
+		nonces = nonces.sort { a, b -> (b.value as Long) <=> (a.value as Long) }.take(OAUTH_NONCE_MAX - 1)
+	}
+	nonces[nonce] = t
+	state.oauthNonces = nonces
+}
+
+// True (and the nonce is used up) only for a nonce we issued recently.
+private Boolean consumeOAuthNonce(String nonce) {
+	if (!nonce) return false
+	Map nonces = (state.oauthNonces ?: [:]) as Map
+	Long issued = nonces[nonce] as Long
+	if (issued == null || issued <= (now() - OAUTH_NONCE_TTL_MS)) return false
+	nonces.remove(nonce)
+	state.oauthNonces = nonces
+	return true
+}
+
 def oauthInitUrl() {
-	state.oauthInitState = UUID.randomUUID().toString()
+	String nonce = UUID.randomUUID().toString()
+	rememberOAuthNonce(nonce)
 
 	def oauthParams = [
 		response_type: "code",
 		client_id: settings.clientId,
 		scope: OAUTH_SCOPE,
 		redirect_uri: "https://cloud.hubitat.com/oauth/stateredirect",
-		state: "${getHubUID()}/apps/${app.id}/oauth/callback?access_token=${state.accessToken}&nonce=${state.oauthInitState}",
+		state: "${getHubUID()}/apps/${app.id}/oauth/callback?access_token=${state.accessToken}&nonce=${nonce}",
 	]
 
 	return "${IDENTITY_BASE}${AUTH_PATH}?${toQueryString(oauthParams)}"
@@ -204,8 +240,9 @@ def oauthCallback() {
 	def code = params.code
 	def nonce = params.nonce
 
-	if (nonce != state.oauthInitState) {
-		log.error "OAuth callback state mismatch - aborting"
+	if (!consumeOAuthNonce(nonce as String)) {
+		// Never log the nonce itself; just say whether one arrived at all.
+		log.error "OAuth callback state mismatch - aborting (nonce ${nonce ? 'was sent but is unknown or older than an hour' : 'was missing from the callback'}; ${((state.oauthNonces ?: [:]) as Map).size()} pending)"
 		return render(contentType: "text/html", data: "<p>Authorization failed (state mismatch). Close this and try again.</p>")
 	}
 
@@ -232,16 +269,18 @@ def oauthCallback() {
 			requestContentType: "application/x-www-form-urlencoded",
 			body: toQueryString(tokenParams),
 		]) { resp ->
-			log.info "Token endpoint response: status=${resp.status} contentType=${resp.contentType} data=${resp.data}"
+			// Deliberately logs only the field NAMES, never resp.data itself: it
+			// holds the live access, refresh and id tokens, which would otherwise
+			// sit in the hub's logs (and get pasted into bug reports).
+			log.info "Token endpoint response: status=${resp.status} contentType=${resp.contentType} fields=${(resp.data instanceof Map) ? resp.data.keySet() : 'not a parsed Map'}"
 			if (resp.data instanceof Map) {
 				state.authToken = resp.data.access_token
 				state.refreshToken = resp.data.refresh_token
 				// expires_in is in seconds per OAuth2 convention; back off 60s for clock skew.
 				state.tokenExpires = now() + (((resp.data.expires_in ?: 3600) as Long) * 1000L) - 60000L
+				clearReauthNeeded()
 			} else {
-				// getClass()/reflection calls are blocked in Hubitat's sandbox -
-				// the raw value logged above is enough to tell what came back.
-				log.error "Token endpoint response wasn't a parsed Map - see raw data logged above"
+				log.error "Token endpoint response wasn't a parsed Map (contentType ${resp.contentType})"
 			}
 		}
 	} catch (groovyx.net.http.HttpResponseException e) {
@@ -258,9 +297,36 @@ def oauthCallback() {
 	return render(contentType: "text/html", data: "<p>No token received - check the app logs.</p>")
 }
 
+@Field static final String NEEDS_RECONNECT_MSG = "NuHeat login expired - open the NuHeat Conductor app and tap 'Reconnect to NuHeat'"
+// While flagged as needing a reconnect we stop calling the token endpoint on
+// every refresh cycle, but still try once an hour. That keeps a dead login
+// from hammering NuHeat every 5 minutes per thermostat, yet lets a wrongly
+// flagged one (e.g. two refreshes racing, one of which used up the one-time
+// refresh token) heal itself without you having to do anything.
+@Field static final Long REAUTH_PROBE_MS = 3600000L
+
+// NuHeat's client settings only let a login be silently renewed for a limited
+// time (30 days in the config Chemelex issued - see README), after which the
+// refresh token is rejected for good and only an interactive sign-in helps.
+// Say so once, loudly, instead of failing quietly every 5 minutes forever.
+private void markReauthNeeded(String reason) {
+	if (!state.needsReauth) {
+		state.needsReauth = true
+		state.reauthSince = now()
+		log.error "NuHeat login needs to be renewed: ${reason}. Open the NuHeat Conductor app and tap 'Reconnect to NuHeat' - thermostats will not update until you do."
+	}
+}
+
+private void clearReauthNeeded() {
+	if (state.needsReauth) log.info "NuHeat login renewed - thermostats will update again."
+	state.needsReauth = false
+	state.remove('reauthSince')
+	state.remove('lastReauthProbe')
+}
+
 Boolean refreshAccessToken() {
 	if (!state.refreshToken) {
-		log.warn "No refresh token stored - user needs to re-authorize"
+		markReauthNeeded("no refresh token is stored")
 		return false
 	}
 
@@ -271,6 +337,7 @@ Boolean refreshAccessToken() {
 		client_secret: settings.clientSecret,
 	]
 
+	Boolean refreshed = false
 	try {
 		// See the matching comment in oauthCallback() - requestContentType (not
 		// contentType) and a pre-encoded body, so the real JSON response
@@ -281,9 +348,10 @@ Boolean refreshAccessToken() {
 			body: toQueryString(tokenParams),
 		]) { resp ->
 			if (!(resp.data instanceof Map)) {
-				log.error "Refresh response wasn't a parsed Map: ${resp.data}"
+				log.error "Refresh response wasn't a parsed Map (contentType ${resp.contentType})"
 				return
 			}
+			refreshed = true
 			state.authToken = resp.data.access_token
 			// This client's refreshTokenUsage=1 (OneTimeOnly, confirmed from the
 			// Chemelex-issued client JSON): the server rotates the refresh token
@@ -296,17 +364,36 @@ Boolean refreshAccessToken() {
 			}
 			state.tokenExpires = now() + (((resp.data.expires_in ?: 3600) as Long) * 1000L) - 60000L
 		}
-		return state.authToken != null
+		if (refreshed) clearReauthNeeded()
+		return refreshed
+	} catch (groovyx.net.http.HttpResponseException e) {
+		Integer status = e.getStatusCode()
+		if (status in [400, 401, 403]) {
+			// 400 invalid_grant is the usual one: the refresh token expired or
+			// was already used. 401/403 would mean the client credentials are
+			// wrong. Either way, retrying the same request won't help.
+			markReauthNeeded("NuHeat rejected the saved login (HTTP ${status}, ${e.getResponse()?.getData() ?: 'no detail'})")
+		} else {
+			log.warn "Token refresh got HTTP ${status} - treating as temporary, will retry on the next refresh"
+		}
+		return false
 	} catch (e) {
-		log.error "Token refresh failed: ${e}"
+		log.warn "Token refresh failed (${e}) - treating as temporary, will retry on the next refresh"
 		return false
 	}
 }
 
 void ensureFreshToken() {
-	if (!state.authToken) throw new Exception("Not authorized - open the NuHeat Conductor app and reconnect")
+	if (state.needsReauth) {
+		Long lastTry = (state.lastReauthProbe ?: state.reauthSince ?: 0L) as Long
+		if (now() - lastTry < REAUTH_PROBE_MS) throw new Exception(NEEDS_RECONNECT_MSG)
+		state.lastReauthProbe = now()
+		if (!refreshAccessToken()) throw new Exception(NEEDS_RECONNECT_MSG)
+		return
+	}
+	if (!state.authToken) throw new Exception("Not authorized - open the NuHeat Conductor app and connect")
 	if (!state.tokenExpires || now() >= (state.tokenExpires as Long)) {
-		if (!refreshAccessToken()) throw new Exception("Token refresh failed - reconnect in the NuHeat Conductor app")
+		if (!refreshAccessToken()) throw new Exception(state.needsReauth ? NEEDS_RECONNECT_MSG : "Could not renew the NuHeat login just now - will retry on the next refresh")
 	}
 }
 
@@ -453,22 +540,20 @@ Boolean apiGetGroupAwayMode(String serialNumber) {
 //   ModeHold:   { serialNumber, temperature, holdUntil, temperatureType }
 //   ModeManual: { serialNumber, temperature, temperatureType }
 //
-// temperatureType is NOT a units flag (Celsius vs Fahrenheit) - it's which
-// PHYSICAL SENSOR the thermostat regulates against, per NuHeat's own
-// thermostat operation manual (nuheat.com/docs/.../home-thermostat-op...):
-//   0 = Floor sensor  - regulate to the in-floor probe's reading (the
-//       normal mode for floor heating, and what this driver always uses)
-//   1 = Ambient sensor - regulate to the thermostat's built-in room-air
-//       sensor instead
-// This reframes the 2026-08-05 live-testing result: temperatureType=1
-// producing a 500 on both Mode/Hold and Mode/Manual (Mode/Auto, which sends
-// no temperature field, always succeeded) is much more plausibly a
-// crash from asking the backend to regulate against an ambient sensor
-// these floor-only thermostats don't have enabled, than a units bug - a
-// genuine validation failure would come back as a documented 400 with a
-// `messages` body, not a bare 500. The value (0) that turned out to work
-// is unchanged; only the explanation for why was wrong before.
-@Field static final Integer TEMPERATURE_TYPE_FLOOR_SENSOR = 0
+// temperatureType says how `temperature` is interpreted. It is NOT a units
+// flag and NOT a choice of sensor. From NuHeat's own v2 spec (eTemperatureType,
+// api.nam.mynuheat.com/swagger/v2/swagger.json), confirmed by Chemelex's
+// Patrick Hendrickx on home-assistant/core#175923:
+//   0 = Absolute - `temperature` is the new setpoint, in hundredths of a
+//       degree C (what this driver always sends)
+//   1 = Relative - `temperature` is a signed delta, in hundredths of a degree
+//       C, added to the thermostat's last-reported ROOM temperature
+//       (currentTemperature), not to the current setpoint
+// That also explains the 500s seen on 2026-08-05 when 1 was sent with 2666:
+// that is "26.66 C above the room temperature", an absurd target. (An earlier
+// version of this comment claimed 0/1 chose the floor probe vs the air
+// sensor; that came from an unverified web snippet and was wrong.)
+@Field static final Integer TEMPERATURE_TYPE_ABSOLUTE = 0
 
 void apiSetModeAuto(String serialNumber) {
 	apiPut("/api/v2/Mode/Auto", [serialNumber: serialNumber])
@@ -488,7 +573,7 @@ void apiSetModeHold(String serialNumber, Integer setpointHundredthsC, String hol
 		serialNumber: serialNumber,
 		temperature: setpointHundredthsC,
 		holdUntil: holdUntilIso,
-		temperatureType: TEMPERATURE_TYPE_FLOOR_SENSOR,
+		temperatureType: TEMPERATURE_TYPE_ABSOLUTE,
 	])
 }
 
@@ -497,6 +582,6 @@ void apiSetModeManual(String serialNumber, Integer setpointHundredthsC) {
 	apiPut("/api/v2/Mode/Manual", [
 		serialNumber: serialNumber,
 		temperature: setpointHundredthsC,
-		temperatureType: TEMPERATURE_TYPE_FLOOR_SENSOR,
+		temperatureType: TEMPERATURE_TYPE_ABSOLUTE,
 	])
 }

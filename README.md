@@ -94,6 +94,20 @@ If you ever need to re-authorize (e.g. access was revoked on NuHeat's side),
 reopening the app skips straight to a **"Reconnect to NuHeat"** link -
 steps 6-7 again, no need to re-enter the Client ID/Secret.
 
+## Reconnecting when your NuHeat login expires
+
+The sign-in can't be renewed forever. The OAuth client settings Chemelex
+issued allow a login to be silently renewed for at most **30 days** after you
+authorize (check the `absoluteRefreshTokenLifetime` value in the config
+Chemelex sent you; 2592000 seconds is 30 days). After that NuHeat rejects the
+renewal and your thermostats stop updating until you sign in again.
+
+When that happens the app logs a single clear error
+(`NuHeat login needs to be renewed...`) and its setup page shows a "Your
+NuHeat login has expired" notice. To fix it: **Apps → NuHeat Conductor →
+Reconnect to NuHeat**, and sign in. Your devices and settings are kept, and
+you don't need to re-enter the Client ID/Secret.
+
 ## Known limitations
 
 A few things the old driver had that Chemelex's v2 API doesn't report, with
