@@ -18,6 +18,9 @@ don't depend on which NuHeat API version is behind them. The network/auth
 layer was entirely rewritten (see below) since the legacy session-based
 API it used was retired by Chemelex in July 2026.
 
+That repository has since added a repo-level Apache-2.0 LICENSE file and a
+rebuilt app + driver of its own (nuheat-connect.groovy / nuheat-thermostat.groovy).
+
 NuHeat_Conductor_App.groovy
 ----------------------------
 New code, written against NuHeat's OpenAPI v2 (api.nam.mynuheat.com) and
@@ -25,6 +28,17 @@ Hubitat's own documented OAuth pattern
 (docs2.hubitat.com/en/developer/app/oauth). No code was carried over from
 the pre-migration driver, which had no equivalent (OAuth-handling parent
 app didn't exist in the old architecture).
+
+Connection-health design: the central poll, the lock around token renewal
+(NuHeat refresh tokens are one-time-use), the connected/warning/disconnected
+status pushed to devices as `apiStatus`, the "(disconnected)" app label, the
+repeating alert to notification devices, the watchdog, and the setAwayMode
+command follow ideas from imnotbob's rebuilt nuheat-connect.groovy in
+https://github.com/imnotbob/Hubitat-NuHeat (Apache-2.0). They were
+implemented independently here, against this app's own API calls (v2 for
+state and modes, v1 only for groups/away); the attribute and status names
+(`apiStatus`, connected/warning/disconnected) were chosen to match theirs on
+purpose, so the two projects read alike to users.
 
 One function, an early version of toQueryString(), briefly used an
 implementation copied from dJOS1475/Hubitat_Netatmo

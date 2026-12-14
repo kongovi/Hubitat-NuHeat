@@ -48,9 +48,20 @@
  *   - Per-thermostat MinTemp/MaxTemp - falls back to configurable preference
  *     defaults instead of device-reported values.
  *   - "home"/away (old API's GroupAwayMode) - v2 has no equivalent, not even
- *     a groupId to look one up with. Restored via a v1 fallback instead (see
- *     apiGetGroupAwayMode() in the parent app) - v1's ThermostatModel still
- *     has groupId, and v1's GroupModel still has awayMode.
+ *     a groupId to look one up with. Restored via a v1 fallback instead (the
+ *     parent app reads it from v1's GroupModel.awayMode and passes it in as
+ *     data.awayMode), and the setAwayMode command writes it back.
+ *
+ *  Polling lives in the parent app, not here: it fetches every thermostat in
+ *  one call and calls updateFromApi() on each device. (Earlier versions of
+ *  this driver polled on a per-device schedule, but that schedule was only
+ *  created by updated(), which Hubitat never calls for devices an app
+ *  creates - so those devices silently never refreshed.) This device just
+ *  reports what it's given; Refresh asks the app to poll, which throttles
+ *  repeat requests.
+ *
+ *  Added 2026-12-13 and not yet run on a hub: central polling, apiStatus,
+ *  holdUntil/online attributes, and setAwayMode.
  */
 
 import groovy.time.TimeCategory
@@ -87,9 +98,18 @@ metadata {
 			["name": "Hours*", "type": "NUMBER", "range": "1..23", "description": "Hours until end of temperature override"],
 		])
 
+		// Turns NuHeat away mode on or off. Away mode belongs to the NuHeat
+		// GROUP, so this changes every thermostat in the same group.
+		command("setAwayMode", [
+			["name": "Mode*", "type": "ENUM", "constraints": ["away", "home"], "description": "away or home (applies to every thermostat in this NuHeat group)"]
+		])
+
 		attribute "supportedThermostatModes", "string"
 		attribute "scheduleStatus", "string"
 		attribute "home", "string"
+		attribute "holdUntil", "string"   // when a timed hold ends (UTC, ISO-8601), or "none"
+		attribute "online", "string"      // "true" / "false" - whether NuHeat can reach the thermostat
+		attribute "apiStatus", "string"   // connected / warning / disconnected - the app's link to NuHeat
 	}
 
 	preferences {
@@ -97,7 +117,6 @@ metadata {
 		input "defaultMinTemp", "number", title: "Minimum settable temperature (v2 API doesn't report this device-side)", defaultValue: 41
 		input "defaultMaxTemp", "number", title: "Maximum settable temperature (v2 API doesn't report this device-side)", defaultValue: 104
 		input "defaultHoldTemperature", "number", title: "Default indefinite hold temperature", defaultValue: 41
-		input "autoRefresh1", "bool", title: "Auto refresh (5 mins)", defaultValue: true
 		input name: "logEnable", type: "bool", title: "Enable debug logging", defaultValue: true
 		input name: "txtEnable", type: "bool", title: "Enable descriptionText logging", defaultValue: true
 		input "logging", "enum", title: "Log level", defaultValue: "INFO", options: ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"]
@@ -105,7 +124,10 @@ metadata {
 }
 
 void log(String data, String type) {
-	if (!logEnable) return
+	// Debug logging switches itself off after 30 minutes (logsOff), but
+	// warnings and errors - e.g. "connection to NuHeat: disconnected" - must
+	// keep showing, or they'd vanish exactly when something is wrong.
+	if (!logEnable && type != sWARN && type != sERROR) return
 	String ndata = "NuHeat -- ${device.displayName} -- ${data ?: ''}"
 	switch (type?.toUpperCase()) {
 		case sTRACE: log.trace ndata; break
@@ -131,27 +153,27 @@ void installed() {
 	List<String> supportedThermostatModes = ["heat"] // matches HE capability set (no "emergency heat")
 	sendEvent(name: "supportedThermostatModes", value: supportedThermostatModes, displayed: false)
 	sendEvent(name: "thermostatMode", value: "heat")
-	// Child devices created via the parent app's addChildDevice() only ever
-	// get installed() called automatically, never updated() - there's no
-	// "user saves a preferences form" moment in that flow, unlike a device
-	// added through Hubitat's normal add-device UI. Without this, the
-	// refresh schedule set up in updated() would never get created at all
-	// until someone happened to open this device's Preferences and hit Save.
-	updated()
+	// No refresh schedule here: the parent app polls NuHeat once for all
+	// thermostats and calls updateFromApi() on each device. (A schedule that
+	// lived here only got created by updated(), which Hubitat never calls for
+	// devices an app creates - so those devices silently never refreshed.)
 }
 
 void updated() {
+	// Also clears the old per-device refresh schedule left by earlier versions
+	// of this driver. Harmless if there isn't one.
 	unschedule()
-	// autoRefresh1 defaults to true in the UI, but that default isn't
-	// necessarily committed to the actual setting until Preferences has
-	// been saved at least once - during installed()'s call to updated(),
-	// it can still be null. Treat "not explicitly turned off" as "on."
-	if (autoRefresh1 != false) {
-		log("Scheduling auto refresh every 5 minutes.", sINFO)
-		runEvery5Minutes(refresh)
-	}
 	if (logEnable) runIn(1800, logsOff)
 	refresh()
+}
+
+// Called by the parent app (not by users). Devices created by earlier driver
+// versions still have their old 5-minute refresh job after a code update -
+// only updated() clears it, and that needs someone to save Preferences. Left
+// running, each device would ask for a poll at the same instant as the app's
+// own schedule, every cycle.
+void clearLegacySchedule() {
+	unschedule("refresh")
 }
 
 void logsOff() {
@@ -162,49 +184,44 @@ void logsOff() {
 // Refresh / status
 //------------------------------------------------------------
 
+// Asks the parent app to poll NuHeat. The app answers all thermostats in one
+// call and ignores requests that come right after a poll, so this is cheap.
 void refresh() {
-	log("Refreshing status.", sINFO)
+	log("Refresh requested.", sINFO)
 	try {
-		Map data = parent.apiGetThermostat(device.deviceNetworkId)
-		updateFromApi(data)
+		parent.componentRefresh(device)
 	} catch (e) {
-		// If the login has expired the app has already logged one clear error;
-		// don't add two more per thermostat every 5 minutes.
 		log("Refresh failed: ${e}", sWARN)
-		return
-	}
-	// Separate try/catch: this is a v1 fallback layered on top of the v2
-	// status above, and a failure here (e.g. no groupId found) shouldn't
-	// block the main temperature/mode refresh from completing. (It is only
-	// reached if the main refresh worked - if that failed, this would too.)
-	try {
-		Boolean away = parent.apiGetGroupAwayMode(device.deviceNetworkId)
-		if (away != null) {
-			log("Away-mode lookup: ${away ? 'away' : 'home'}", sINFO)
-			sendEvent(name: "home", value: away ? "away" : "home")
-		} else {
-			log("Away-mode lookup returned null (no groupId or group match found - see app logs)", sWARN)
-		}
-	} catch (e) {
-		log("Away-mode lookup failed: ${e}", sERROR)
 	}
 }
 
 void poll() { refresh() }
 
+// Called by the parent app (not by users) when its connection to NuHeat
+// changes: connected / warning / disconnected.
+void setApiStatus(String status) {
+	if (device.currentValue("apiStatus") != status) {
+		if (status == "connected") {
+			log("Connection to NuHeat: ${status}", sINFO)
+		} else {
+			log("Connection to NuHeat: ${status}", sWARN)
+		}
+		sendEvent(name: "apiStatus", value: status)
+	}
+}
+
+// Called by the parent app after each poll with this thermostat's data: the
+// v2 ThermostatModel fields, plus awayMode (from v1's group) when known.
+//
 // Field names confirmed against the live v2 schema (ThermostatModel in
-// api.nam.mynuheat.com/swagger/v2/swagger.json): serialNumber, name,
-// currentTemperature, online, isHeating, setPointTemperature, holdUntil,
-// mode, errorState.
-// TODO CONFIRM: the `mode` enum has no documented meaning in the schema
-// (plain int32, no enum ref). Assumed 1=Auto, 2=Hold, 3=Manual, carried over
-// from v1's ScheduleMode (confirmed 1/2/3 meaning in NuHeat's own docs at
-// api.mynuheat.com) on the theory v2 kept the same numbering - a reasonable
-// guess given the endpoint names (Mode/Auto, Mode/Hold, Mode/Manual), but
-// not verified against a live response.
+// api.nam.mynuheat.com/swagger/v2/swagger.json) and real responses:
+// serialNumber, name, currentTemperature, online, isHeating,
+// setPointTemperature, holdUntil, mode, errorState.
+// `mode` (an unlabeled int32 in the schema) is confirmed live: 1=Auto,
+// 2=Hold, 3=Manual.
 void updateFromApi(Map data) {
 	if (!data) return
-	log("Raw thermostat response: ${data}", sINFO)
+	log("Raw thermostat response: ${data}", sDEBUG)
 	String scale = getTemperatureScale()
 
 	def temp = setpointToTemperature(data.currentTemperature as Integer)
@@ -224,8 +241,34 @@ void updateFromApi(Map data) {
 		default: log("Unrecognized mode value: ${data.mode}", sWARN)
 	}
 
+	// holdUntil comes back in UTC (e.g. 2026-08-06T01:47:00+00:00); null when no
+	// timed hold is active.
+	sendEvent(name: "holdUntil", value: data.holdUntil ?: "none")
+	sendEvent(name: "online", value: (data.online == false) ? "false" : "true")
+
+	// awayMode is added by the parent app from the v1 group; absent if that
+	// lookup failed this time, in which case the last known value stands.
+	if (data.awayMode != null) sendEvent(name: "home", value: data.awayMode ? "away" : "home")
+
 	if (data.errorState) log("Thermostat reports error state: ${data.errorState}", sWARN)
 	if (data.online == false) log("Thermostat reports offline", sWARN)
+}
+
+// NuHeat away mode belongs to the thermostat's GROUP, so this changes every
+// thermostat in the same group, not just this one.
+void setAwayMode(String mode) {
+	if (!(mode in ["away", "home"])) {
+		log("setAwayMode(${mode}) - expected 'away' or 'home'", sERROR)
+		return
+	}
+	log("Setting away mode to ${mode} (applies to every thermostat in this NuHeat group)", sINFO)
+	try {
+		if (parent.componentSetAwayMode(device, mode == "away")) {
+			sendEvent(name: "home", value: mode)
+		}
+	} catch (e) {
+		log("setAwayMode failed: ${e}", sERROR)
+	}
 }
 
 //------------------------------------------------------------
@@ -254,7 +297,6 @@ void setHeatingSetpointWithHoldTime(degrees, Date date) {
 	sendEvent(name: "heatingSetpoint", value: degrees, unit: getTemperatureScale())
 	sendEvent(name: "thermostatSetpoint", value: degrees, unit: getTemperatureScale())
 	sendEvent(name: "scheduleStatus", value: "temporary hold")
-	runIn(30, refresh)
 }
 
 void setHeatingSetpointWithHoldHours(degrees, hours) {
@@ -277,14 +319,12 @@ void indefiniteHold(degrees) {
 	sendEvent(name: "heatingSetpoint", value: degrees, unit: getTemperatureScale())
 	sendEvent(name: "thermostatSetpoint", value: degrees, unit: getTemperatureScale())
 	sendEvent(name: "scheduleStatus", value: "indefinite hold")
-	runIn(30, refresh)
 }
 
 void resume() {
 	log("Resuming schedule", sINFO)
 	parent.apiSetModeAuto(device.deviceNetworkId)
 	sendEvent(name: "scheduleStatus", value: "running")
-	runIn(30, refresh)
 }
 
 void setCoolingSetpoint(degrees) {

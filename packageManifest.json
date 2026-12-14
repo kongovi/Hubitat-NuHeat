@@ -1,0 +1,30 @@
+{
+  "packageName": "NuHeat Conductor",
+  "author": "kongovi",
+  "version": "2.0.0",
+  "minimumHEVersion": "2.3.0",
+  "dateReleased": "2026-12-13",
+  "licenseFile": "https://raw.githubusercontent.com/kongovi/Hubitat-NuHeat/main/LICENSE",
+  "releaseNotes": "Central polling with a configurable interval, a lock around token renewal, connected/warning/disconnected status with optional notifications, expired-login handling, setAwayMode, and holdUntil/online/apiStatus attributes. Requires a NuHeat OAuth Client ID/Secret with redirect URI https://cloud.hubitat.com/oauth/stateredirect. After updating, open the NuHeat Conductor app and tap Done once.",
+  "documentationLink": "https://github.com/kongovi/Hubitat-NuHeat",
+  "apps": [
+    {
+      "id": "7790665e-d8ad-4cd2-950f-66afccabfd77",
+      "name": "NuHeat Conductor",
+      "namespace": "nuheat",
+      "location": "https://raw.githubusercontent.com/kongovi/Hubitat-NuHeat/main/NuHeat_Conductor_App.groovy",
+      "required": true,
+      "oauth": true,
+      "primary": true
+    }
+  ],
+  "drivers": [
+    {
+      "id": "5d980475-4817-49aa-ad39-93249f23487b",
+      "name": "NuHeat Thermostat",
+      "namespace": "nuheat",
+      "location": "https://raw.githubusercontent.com/kongovi/Hubitat-NuHeat/main/NuHeat_Thermostat_Driver.groovy",
+      "required": true
+    }
+  ]
+}

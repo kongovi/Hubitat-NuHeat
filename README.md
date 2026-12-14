@@ -15,10 +15,15 @@ modes), and home/away status.
 
 - Auto-discovers all thermostats on your NuHeat account
 - Read: current temperature, setpoint, heating/idle state, schedule status,
-  home/away
-- Set: heating setpoint (with a timed or indefinite hold), resume schedule
+  hold end time (`holdUntil`), `online`, and home/away
+- Set: heating setpoint (with a timed or indefinite hold), resume schedule,
+  and `setAwayMode` (away/home)
 - OAuth2 login - no NuHeat password stored on the hub
-- Auto-refresh every 5 minutes, with automatic token refresh
+- One shared poll for all thermostats, every 5 minutes by default (choose
+  1/5/10/15/30), with automatic token renewal
+- Connection status on every device (`apiStatus`: connected / warning /
+  disconnected), "(disconnected)" shown on the app, and optional alerts to a
+  notification device if the login is lost
 
 ## Requirements
 
@@ -87,8 +92,10 @@ Steps:
    "Connected." Close it and return to the Hubitat app - it should now show
    a **"Tap Next to choose thermostats"** page instead of the Client
    ID/Secret form.
-8. Select which thermostats to add, and finish the install - a child device
-   is created per thermostat.
+8. Select which thermostats to add. Under **Options** you can also choose how
+   often to check NuHeat (default 5 minutes) and pick notification devices
+   (e.g. your phone) to alert you if the connection is lost. Tap **Done** - a
+   child device is created per thermostat.
 
 If you ever need to re-authorize (e.g. access was revoked on NuHeat's side),
 reopening the app skips straight to a **"Reconnect to NuHeat"** link -
@@ -102,11 +109,29 @@ authorize (check the `absoluteRefreshTokenLifetime` value in the config
 Chemelex sent you; 2592000 seconds is 30 days). After that NuHeat rejects the
 renewal and your thermostats stop updating until you sign in again.
 
-When that happens the app logs a single clear error
-(`NuHeat login needs to be renewed...`) and its setup page shows a "Your
-NuHeat login has expired" notice. To fix it: **Apps → NuHeat Conductor →
-Reconnect to NuHeat**, and sign in. Your devices and settings are kept, and
-you don't need to re-enter the Client ID/Secret.
+When that happens the app logs one clear error ("Lost connection to
+NuHeat..."), every thermostat's `apiStatus` changes to `disconnected`, the
+app shows **(disconnected)** in red on the Apps page, and any notification
+devices you chose get a message (repeated every 3 hours until you fix it). To
+fix it: **Apps → NuHeat Conductor → Reconnect to NuHeat**, and sign in. Your
+devices and settings are kept, and you don't need to re-enter the Client
+ID/Secret.
+
+While disconnected the app stops asking NuHeat for data, but tries the saved
+login once an hour in case the rejection was a fluke. `warning` means the
+login couldn't be renewed a few times in a row for a temporary reason (e.g.
+NuHeat was unreachable); it keeps retrying on its own.
+
+## Updating from an earlier version
+
+Replace the app in **Apps Code** and the driver in **Drivers Code**, Save
+each, then open **Apps → NuHeat Conductor** and tap **Next → Done** once. That
+restarts the app so it starts its shared polling and asks each existing
+thermostat device to drop its old per-device refresh schedule; your devices,
+settings and login are kept. (The app also notices a code update on its own
+the next time something asks it to poll, but tapping Done is the quick way.)
+The driver's old "Auto refresh" preference no longer exists - polling is now
+the app's job.
 
 ## Known limitations
 
